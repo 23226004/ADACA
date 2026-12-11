@@ -464,7 +464,9 @@ adapters:
   codex:
     kind: agents-md+skill
     pointer_file: AGENTS.md
-    status: planned
+    status: available
+    provides:
+      - skills: [adaca-workflow]
   gemini:
     kind: gemini-extension
     pointer_file: GEMINI.md

@@ -5,7 +5,7 @@
 ## 프로젝트 요약
 
 회사 엔지니어링 표준(문서·구조·워크플로우)을 AI 코딩 도구가 실제로 따르게 만드는 도구.
-세 층으로 나뉜다: (1) `standard/` — 도구 중립 표준 데이터(SSOT), (2) `src/autodocs/` — 결정론적 Python 엔진, (3) 앱별 얇은 어댑터(Claude plugin 먼저, Codex·Gemini 는 이후).
+세 층으로 나뉜다: (1) `standard/` — 도구 중립 표준 데이터(SSOT), (2) `src/autodocs/` — 결정론적 Python 엔진, (3) 앱별 얇은 어댑터(Claude 플러그인과 Codex 스킬).
 판단이 필요 없는 일(구조 생성, 검사)은 엔진이, 판단이 필요한 일(기존 코드의 계층 분류, 문서 내용 작성)은 AI가 한다.
 
 ## 현재 상태
@@ -29,8 +29,17 @@
 - L3 customization: `src/autodocs/customization/` — 비어 있음 (변형은 manifest 데이터로 표현)
 - 진입점: `src/autodocs/cli.py` — argparse 디스패처, 판단 로직 없음
 - 어댑터(Claude): `.claude-plugin/plugin.json`(최소 키) · `bin/autodocs`(설치 없는 런처) · `commands/std-*.md` 4개 · `skills/standard-workflow/SKILL.md` · `hooks/{session_start,post_write,stop}.py` + `hooks.json`. 규칙 본문은 담지 않고 manifest 와 project-context 를 가리킨다
+- 어댑터(Codex): [`$adaca-workflow`](../../adapters/codex/adaca-workflow/SKILL.md)가 ADACA의 공통 작업 프로세스와 원칙 문서를 현재 작업 프로젝트에 적용하도록 안내한다.
 
 의존성은 위→아래(L3 → L0)만 허용. `autodocs check` 의 C05 가 이 저장소 자신에게도 적용된다.
+
+## ADACA 기본 작업 방식
+
+이 저장소에서 작업하는 Codex 세션은 일반 요청에도 [ADACA 워크플로 스킬](../../adapters/codex/adaca-workflow/SKILL.md)을 기본으로 읽고 적용한다. 작업 조건에 맞는 단계와 근거를 고른다. 작은 수정은 요청 범위 확인, 수정, 변경 비교로 짧게 진행한다.
+
+파일로 작성하는 작업 문서는 [작업 문서 저장 위치와 제목](../guides/engineering-workflow.md#작업-문서-저장-위치와-제목)을 따른다.
+
+로컬 개발 가상환경이 있으면 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`로 검사한다. 설치된 `autodocs` 명령도 사용할 수 있다.
 
 ## 공통 규칙
 
@@ -62,7 +71,8 @@
 | PROP-001 리뷰 수정 1~5단계 + 재검증 4회 | 완료 | `docs/proposals/PROP-001-engine-review.md` |
 | 문서 템플릿 11종 | 완료 | `standard/templates/` |
 | Claude Code 플러그인 (commands 4·skill 1·hooks 3) | 완료 (실세션 검증됨) | `tests/contract/` 24건 + `live-run.json` 증거. hooks.json 변경 시 재검증 필요 (freshness 테스트) |
-| Codex / Gemini 어댑터 | 다음 | 같은 manifest 위에 AGENTS.md+skill / GEMINI.md+extension |
+| Codex 어댑터 | 스킬 제공 | `AGENTS.md` 포인터와 `$adaca-workflow` 사용자 스킬. 새 CLI 세션에서 명시 호출과 ADACA 요청 기반 선택 확인 |
+| Gemini 어댑터 | 다음 | 같은 manifest 위에 GEMINI.md+extension |
 | 표준 결정 D-02, D-06~D-10 | 열림 | 기본값으로 진행 중 |
 
 ---

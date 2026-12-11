@@ -1,9 +1,23 @@
-# autodocs
+# ADACA
+
+**Align, Design, Act, Check, Analyze**
 
 ## 프로젝트 목적
 
-AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
+`autodocs`는 AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
 사람이 만든 표준(`standard/manifest.yaml`)을 단일 원천으로 두고, 신규 프로젝트는 표준대로 생성하고(`init`), 기존 프로젝트는 표준으로 옮기는 계획을 만들며(`adopt`), 작업 전후에 준수 여부를 판정한다(`audit` / `check`).
+
+## 공통 작업 프로세스 / Common Engineering Workflow
+
+| ADACA | 단계 / Stage | 한국어 | English |
+|---|---|---|---|
+| **A** · Align | PLAN | 해결할 문제와 작업 범위, 수용 기준을 정한다. | Agree on the problem, scope, and acceptance criteria. |
+| **D** · Design | DESIGN | 작업에 맞는 원칙을 골라 책임, 동작, 검증 방법을 정한다. | Choose the applicable principles and define responsibilities, behavior, and how to verify the design. |
+| **A** · Act | DO | 설계를 구현하고 영향을 받는 문서를 갱신한다. | Implement the design and update affected documentation. |
+| **C** · Check | CHECK | 실제 결과를 수용 기준과 대조하고 근거를 남긴다. | Compare observed results with the acceptance criteria and record the evidence. |
+| **A** · Analyze | ANALYSIS | 결과의 원인과 영향을 살펴보고 완료할지 어느 단계로 돌아갈지 정한다. | Review causes and impact, then decide whether to close the work or revisit a stage. |
+
+단계별 완료 기준과 점검표 / Stage criteria and checklists · [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md)
 
 ## 주요 기능
 
@@ -66,6 +80,19 @@ sh install.sh --dev ~/projects/autodocs         # 로컬 체크아웃을 marketp
 그 뒤 `/std-init`(신규), `/std-adopt`(기존), `/std-audit`, `/std-check` 를 쓴다. 작업 절차는 `standard-workflow` 스킬이 안내한다.
 `docs/**/*.md` 를 쓰면 PostToolUse 훅이 그 문서의 형식 문제만 조언하고(차단 없음), 턴이 끝날 때 Stop 훅이 error 가 남아 있으면 세션당 한 번 알린다.
 
+### Codex에서 사용
+
+ADACA 프로젝트에서는 새 채팅을 열고 평소처럼 요청하면 프로젝트 컨텍스트를 통해 ADACA 작업 방식이 적용된다. [ADACA 기본 작업 방식](docs/context/project-context.md#adaca-기본-작업-방식)
+
+다른 프로젝트에서 사용할 때는 ADACA 체크아웃 루트에서 사용자 스킬 폴더에 연결한다. 이 스킬은 ADACA의 원칙과 점검 기준을 읽고, 채팅에서 연 프로젝트를 기준으로 작업한다. [스킬 원본](adapters/codex/adaca-workflow/SKILL.md) · [Codex 스킬 검색 경로](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-workflow"
+```
+
+새 채팅에서 `$adaca-workflow`를 선택하고 작업과 범위를 지정한다. 예를 들어 `$adaca-workflow 모바일 지도에서 선택한 위치 상세 화면을 검토해 주세요. PLAN과 DESIGN만 작성해 주세요.`로 시작할 수 있다.
+
 ### CLI 로 (플러그인 없이, CI 등)
 
 ```bash
@@ -77,11 +104,15 @@ autodocs --root /path/to/project init --name my-app --kind web --language python
 pytest
 ```
 
+이 저장소의 로컬 개발 환경은 `uv sync --locked --extra dev`로 준비할 수 있다. 준비한 뒤에는 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`를 사용할 수 있다.
+
 ## 문서 안내
 
 | 문서 | 경로 | 용도 |
 |---|---|---|
 | **표준 (SSOT)** | `standard/manifest.yaml` | 문서 종류·구조·계층·검사 규칙 선언 |
+| 공통 작업 프로세스 초안 | [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md) | 다섯 단계의 판단 기준, 점검표, 문서 저장 규칙 |
+| UI·UX 디자인 원칙 | [한국어](docs/guides/ui-ux-design-principles.md) · [English](docs/guides/ui-ux-design-principles.en.md) | 디자인 원칙 지도와 단계별 점검 기준 |
 | 표준 결정 목록 | `standard/DECISIONS.md` | 확정/미확정 결정 항목 |
 | 문서 템플릿 | `standard/templates/` | init 이 생성하는 문서의 원본 |
 | Claude 플러그인 | `.claude-plugin/`, `commands/`, `skills/`, `hooks/`, `bin/` | 엔진 위의 얇은 어댑터. 규칙 본문 없음 |
