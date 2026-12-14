@@ -78,6 +78,15 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
+class StandardRef:
+    """한 번의 실행에서 실제로 선택한 배포판, 버전, SHA-256 지문."""
+
+    edition: str
+    version: str
+    digest: str
+
+
+@dataclass(frozen=True)
 class Profile:
     """`.standard/project.yaml` — 프로젝트가 스스로 선언한 프로필."""
 

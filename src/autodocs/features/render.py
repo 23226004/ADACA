@@ -53,9 +53,9 @@ def _references(types: dict, paths: ProjectLayout, key: str) -> dict[str, str]:
 
 def _render(manifest: dict, rel: str, subs: dict[str, str]) -> str:
     path = standard.template_path(manifest, rel)
-    if not path.is_file():
-        raise ManifestInvalid(f"템플릿 파일이 없습니다: {path}")
-    tpl = Template(path.read_text(encoding="utf-8"))
+    if path not in manifest.inputs:
+        raise ManifestInvalid(f"지문에 포함되지 않은 템플릿입니다: {path}")
+    tpl = Template(manifest.inputs[path].decode("utf-8"))
     # 치환한 프로젝트 이름이나 셸 변수($HOME)를 미정의 템플릿 변수로 오인하지 않는다.
     names = {m["named"] or m["braced"] for m in tpl.pattern.finditer(tpl.template)}
     missing = sorted(k for k in names if k and k[0].islower() and k not in subs)

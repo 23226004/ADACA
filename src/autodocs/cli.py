@@ -16,9 +16,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from autodocs.features import adopt, audit, init, layout, profile as profile_mod, report
+from autodocs.features import adopt, audit, init, layout, profile as profile_mod, project, report
 from autodocs.foundation import AutodocsError, safe_path
-from autodocs.platform import fs, standard
+from autodocs.platform import standard
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -27,8 +27,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     try:
         args = _parser().parse_args(argv)
-        manifest = standard.load_manifest(standard.locate(args.standard))
-        return args.func(args, manifest)
+        entry = standard.read_entry(standard.locate(args.standard))
+        return args.func(args, project.load(entry, args.root))
     except AutodocsError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -66,8 +66,9 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _cmd_audit(args, manifest: dict) -> int:
-    rep = audit.run(manifest, fs.require_dir(args.root, "--root"))
+def _cmd_audit(args, target: project.Project) -> int:
+    manifest = target.manifest
+    rep = audit.execute(target)
     override = getattr(args, "override", None)
     print(report.json_str(rep, override=override) if args.json else report.text(rep, override=override))
     if not args.strict or rep.ok:
@@ -103,14 +104,14 @@ def _profile(args, manifest: dict):
     })
 
 
-def _cmd_init(args, manifest: dict) -> int:
-    res = init.run(manifest, fs.require_dir(args.root, "--root"), _profile(args, manifest), with_adapters=not args.no_adapters)
+def _cmd_init(args, target: project.Project) -> int:
+    res = init.execute(target, _profile(args, target.manifest), with_adapters=not args.no_adapters)
     _print_init(res)
     return 0
 
 
-def _cmd_adopt(args, manifest: dict) -> int:
-    res, plan = adopt.run(manifest, fs.require_dir(args.root, "--root"), _profile(args, manifest), with_adapters=not args.no_adapters)
+def _cmd_adopt(args, target: project.Project) -> int:
+    res, plan = adopt.execute(target, _profile(args, target.manifest), with_adapters=not args.no_adapters)
     _print_init(res)
     print(f"\n다음: {plan} 의 미분류 파일 표를 채운 뒤 이동을 실행하고 `autodocs check` 를 돌리세요.")
     return 0

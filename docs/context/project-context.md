@@ -12,7 +12,7 @@
 
 - 단계: 개발 (엔진 v0.1.0 안정화 완료, Claude Code 플러그인 어댑터 v0.1.0 — 실세션 검증 완료 2026-09-14, Claude Code 2.1.270)
 - 최신 버전: 0.1.0 (미배포)
-- 표준 버전: 0.1.0 — 결정 D-01~05 확정, D-06~10 열림 (`standard/DECISIONS.md`)
+- 표준 버전: 0.1.0 — D-07 버전 고정 구현, 전환은 수동 (`standard/DECISIONS.md`)
 
 ## 기술 스택
 
@@ -24,8 +24,8 @@
 계층 구조 (상세: `docs/architecture/architecture.md`)
 
 - L0 foundation: `src/autodocs/foundation/` — 타입(계약)·예외·경로 정책(norm_rel/safe_path). 표준 라이브러리만.
-- L1 platform: `src/autodocs/platform/` — 파일 시스템 스캔, YAML, 표준 위치 탐색·manifest 스키마 검증, import 추출
-- L2 features: `src/autodocs/features/` — layout·profile·state·checks·init·adopt·audit·report
+- L1 platform: `src/autodocs/platform/` — 파일 시스템 스캔, YAML, 표준 탐색·버전 선택·지문 대조·manifest 스키마 검증, import 추출
+- L2 features: `src/autodocs/features/` — project·layout·profile·state·checks·init·adopt·audit·report
 - L3 customization: `src/autodocs/customization/` — 비어 있음 (변형은 manifest 데이터로 표현)
 - 진입점: `src/autodocs/cli.py` — argparse 디스패처, 판단 로직 없음
 - 어댑터(Claude): `.claude-plugin/plugin.json`(최소 키) · `bin/autodocs`(설치 없는 런처) · `commands/std-*.md` 4개 · `skills/standard-workflow/SKILL.md` · `hooks/{session_start,post_write,stop}.py` + `hooks.json`. 규칙 본문은 담지 않고 manifest 와 project-context 를 가리킨다
@@ -48,7 +48,8 @@
 |---|---|
 | manifest | [진입점](../../standard/manifest.yaml)이 [다섯 영역](../../standard/sections/)을 연결한다. 엔진은 기존 단일 파일도 같은 구조로 읽는다. |
 | ProjectLayout | 표준과 프로필에서 결정한 문서·계층·포인터·마커 경로. 생성과 검사가 같은 계산 규칙을 사용한다. |
-| 마커 | `.standard/project.yaml`. 프로젝트 프로필 + pin 된 표준 버전. 있으면 표준 적용 프로젝트 |
+| 마커 | `.standard/project.yaml`. 프로필과 채택 버전을 보관한다. 신규 마커는 배포판과 SHA-256 지문을 포함한다. |
+| StandardRef | 한 명령에서 선택한 배포판·버전·지문. [D-07](../../standard/DECISIONS.md#d-07-표준-버전-관리)의 복구 절차를 따른다. |
 | 상태 | new(마커·코드 없음) / legacy(마커 없음, 코드 있음) / partial(마커 있음, 위반) / compliant |
 | check | manifest `compliance.checks` 의 한 항목 (C01~C11). Snapshot 을 받아 Finding 목록을 돌려주는 순수 함수 |
 | preset | 언어·프레임워크별 계층 디렉터리 배치와 import 해석 규칙 (`structure.presets`: layer_dirs, import_roots, aliases, entry_dirs) |
@@ -64,7 +65,7 @@
 | 문서 템플릿 11종 | 완료 | `standard/templates/` |
 | Claude Code 플러그인 (commands 4·skill 1·hooks 3) | 완료 (실세션 검증됨) | `tests/contract/` 24건 + `live-run.json` 증거. hooks.json 변경 시 재검증 필요 (freshness 테스트) |
 | Codex / Gemini 어댑터 | 다음 | 같은 manifest 위에 AGENTS.md+skill / GEMINI.md+extension |
-| 표준 결정 D-02, D-06~D-10 | 열림 | 기본값으로 진행 중 |
+| 표준 결정 D-02, D-06, D-08~D-10 | 열림 | 기본값으로 진행 중 |
 
 ---
 표준: AI Harness Engineering Standard v0.1.0

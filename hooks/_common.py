@@ -25,21 +25,25 @@ def read_payload() -> dict:
         return {}
 
 
-def find_root(payload: dict) -> Path:
-    from autodocs.platform import standard  # noqa: F401  (경로 설정 확인용)
+def load_project(payload: dict):
+    """동봉한 기본판의 마커 위치로 루트를 찾고 CLI와 동일한 채택 버전을 선택한다."""
+    from autodocs.features import project
+    from autodocs.foundation import safe_path
+    from autodocs.platform import standard, versions
+
+    entry = standard.read_entry(standard.locate(PLUGIN_ROOT / "standard"))
+    marker = versions.marker_path(entry.manifest)
     start = Path(payload.get("cwd") or ".").resolve()
-    for d in (start, *start.parents):
-        if (d / ".standard" / "project.yaml").is_file() or (d / ".git").exists():
-            return d
-    return start
+    for directory in (start, *start.parents):
+        path = safe_path(directory, marker)
+        if path.exists() or path.is_symlink() or (directory / ".git").exists():
+            return project.load(entry, directory)
+    return project.load(entry, start)
 
 
-def run_audit(root: Path):
-    """Report 반환. manifest 는 플러그인 동봉 standard/ 고정."""
+def run_audit(target):
     from autodocs.features import audit
-    from autodocs.platform import standard
-    manifest = standard.load_manifest(standard.locate(PLUGIN_ROOT / "standard"))
-    return manifest, audit.run(manifest, root)
+    return audit.execute(target)
 
 
 def summarize(report, *, limit: int = 8) -> str:

@@ -2,37 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict, fields
-from pathlib import Path
 
-from autodocs.foundation import Profile, ProfileInvalid, Snapshot, norm_rel
-from autodocs.platform import fs, yaml_io
+from autodocs.foundation import Profile, ProfileInvalid, StandardRef
+from autodocs.platform import versions, yaml_io
 
 _KNOWN = {f.name for f in fields(Profile)} - {"extra"}
 _TYPES = {"string": str, "enum": str, "bool": bool}
 
 
-def marker_rel(manifest: dict) -> str:
-    return norm_rel(manifest["compliance"]["marker"]["path"])
-
-
-def load(manifest: dict, snapshot: Snapshot) -> Profile | None:
-    rel = marker_rel(manifest)
-    if not snapshot.has_file(rel):
-        return None
-    return from_dict(manifest, yaml_io.loads(snapshot.read(rel), where=rel))
-
-
-def select(manifest: dict, root: Path, requested: Profile, snapshot: Snapshot | None = None) -> Profile:
-    """재실행 시 마커를 보존하고 그 선택값으로 누락분만 복구한다."""
-    rel = marker_rel(manifest)
-    path = fs.safe_path(root, rel)
-    if not path.exists() and not path.is_symlink():
-        return requested
-    if not path.is_file():
-        raise ProfileInvalid(f"프로젝트 마커가 일반 파일이 아닙니다: {path}")
-    if snapshot is not None and snapshot.has_file(rel):
-        return from_dict(manifest, yaml_io.loads(snapshot.read(rel), where=str(path)))
-    return from_dict(manifest, yaml_io.load(path))
+marker_rel = versions.marker_path
 
 
 def from_dict(manifest: dict, raw: dict) -> Profile:
@@ -58,12 +36,13 @@ def from_dict(manifest: dict, raw: dict) -> Profile:
         raise ProfileInvalid(f"project.yaml layout_preset={data.get('layout_preset')!r} 는 presets 에 없습니다 ({', '.join(presets)})")
     known = {k: v for k, v in data.items() if k in _KNOWN}
     # 확장 필드의 스키마 기본값도 조건 평가와 마커 저장에 사용한다.
-    extra = {k: v for k, v in (raw | data).items() if k not in _KNOWN}
+    extra = {k: v for k, v in (raw | data).items() if k not in _KNOWN and k not in ("standard_digest", "standard_edition")}
     return Profile(**known, extra=extra)
 
 
-def render(profile: Profile) -> str:
+def render(profile: Profile, ref: StandardRef) -> str:
     """다른 출력물과 함께 쓰기 전에 직렬화를 마친다."""
     data = asdict(profile)
     data.update(data.pop("extra"))
+    data.update(standard_version=ref.version, standard_edition=ref.edition, standard_digest=ref.digest)
     return yaml_io.dumps(data)

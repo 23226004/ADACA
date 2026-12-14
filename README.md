@@ -77,6 +77,18 @@ autodocs --root /path/to/project init --name my-app --kind web --language python
 pytest
 ```
 
+### 프로젝트가 채택한 표준으로 검사하기
+
+`init`과 `adopt`는 새 프로젝트 마커에 배포판(`standard_edition`), 버전(`standard_version`), SHA-256 지문(`standard_digest`)을 기록한다. 이후 네 명령은 마커가 지정한 표준을 사용한다. 이전 마커는 그대로 유지한다. 지문이 없는 마커는 최초 채택 당시의 파일 내용까지 확인할 수 없다.
+
+요청한 버전이 없거나 지문이 다르면 CLI가 종료 코드 2로 멈춘다. 해당 버전의 원본 묶음을 복원하거나 `manifest.yaml`을 포함한 원본 디렉터리를 지정해 다시 검사한다.
+
+```bash
+autodocs --standard /path/to/original/standard --root /path/to/project check --json
+```
+
+여러 버전을 함께 제공하려면 [D-07의 색인 생성 및 전환 절차](standard/DECISIONS.md#d-07-표준-버전-관리)를 따른다.
+
 ## 문서 안내
 
 | 문서 | 경로 | 용도 |

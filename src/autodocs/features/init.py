@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from autodocs.features import checks, layout, profile as profile_mod, render
+from autodocs.features import checks, layout, profile as profile_mod, project, render
 from autodocs.foundation import AutodocsError, Profile, ProjectLayout
 from autodocs.platform import fs
 
@@ -17,15 +17,19 @@ class InitResult:
 
 
 def run(manifest: dict, root: Path, profile: Profile, *, with_adapters: bool = True) -> InitResult:
-    checks.bind(manifest)
-    root = fs.require_dir(root, "프로젝트 루트")
-    selected = profile_mod.select(manifest, root, profile)
-    paths = layout.resolve(manifest, selected)
-    return create_files(manifest, root, selected, paths, with_adapters=with_adapters, requested=profile)
+    return execute(project.load(manifest, root), profile, with_adapters=with_adapters)
 
 
-def create_files(manifest: dict, root: Path, profile: Profile, paths: ProjectLayout, *,
+def execute(target: project.Project, profile: Profile, *, with_adapters: bool) -> InitResult:
+    checks.bind(target.manifest)
+    selected = target.for_write(profile)
+    paths = layout.resolve(target.manifest, selected)
+    return create_files(target, selected, paths, with_adapters=with_adapters, requested=profile)
+
+
+def create_files(target: project.Project, profile: Profile, paths: ProjectLayout, *,
                  with_adapters: bool, requested: Profile, plan: tuple[str, str] | None = None) -> InitResult:
+    root, manifest = target.root, target.manifest
     res = InitResult()
     if profile != requested:
         res.warnings.append(f"요청과 다른 기존 {paths.marker}의 프로젝트 설정을 유지했습니다.")
@@ -41,7 +45,7 @@ def create_files(manifest: dict, root: Path, profile: Profile, paths: ProjectLay
         files.extend((p, pointer) for p in paths.pointers.values())
     if plan:
         files.append(plan)
-    files.append((paths.marker, profile_mod.render(profile)))
+    files.append((paths.marker, profile_mod.render(profile, target.ref)))
 
     keep = manifest["scan"]["keep_file"]
     targets = [(d, "dir") for d in dirs] + [(p, "file") for p, _ in files]

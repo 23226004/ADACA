@@ -31,8 +31,11 @@ class _ManifestLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-def load(path: Path, *, manifest: bool = False) -> dict:
-    return loads(path.read_text(encoding="utf-8"), where=str(path), manifest=manifest)
+def load(path: Path, *, manifest: bool = False, capture: dict[Path, bytes] | None = None) -> dict:
+    raw = path.read_bytes()
+    if capture is not None:
+        capture[path] = raw
+    return loads(raw.decode("utf-8"), where=str(path), manifest=manifest)
 
 
 def loads(text: str, *, where: str = "<text>", manifest: bool = False) -> dict:

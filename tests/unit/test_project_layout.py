@@ -41,7 +41,7 @@ def flat(manifest, tmp_path_factory):
 @pytest.mark.parametrize("api,db", [(False, False), (True, False), (False, True), (True, True)])
 def test_flat_and_split_parity(tmp_path, manifest, flat, profile, preset, language, layer, api, db):
     selected = replace(profile, name="my-app", language=language, layout_preset=preset, has_api=api, has_database=db)
-    outputs = []
+    outputs, digests = [], []
     for name, model in (("flat", flat), ("split", manifest)):
         root = tmp_path / name
         root.mkdir()
@@ -65,7 +65,11 @@ def test_flat_and_split_parity(tmp_path, manifest, flat, profile, preset, langua
                 wanted.add(("C02", rel))
         after = audit.run(model, root)
         assert {(f.check_id, f.path) for f in after.findings} == wanted
-        outputs.append((result, tree, report.json_str(before), report.json_str(after)))
+        # 지문은 파일 형식과 원본 바이트를 식별한다. 나머지 모든 마커 값과 출력은 같아야 한다.
+        marker = yaml_io.loads(tree.pop(".standard/project.yaml").decode("utf-8"))
+        digests.append(marker.pop("standard_digest"))
+        outputs.append((result, tree, marker, report.json_str(before), report.json_str(after)))
+    assert digests[0] != digests[1]
     assert outputs[0] == outputs[1]
 
 

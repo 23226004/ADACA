@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from autodocs.foundation import AutodocsError, ManifestInvalid, StandardNotFound, norm_rel, safe_path
@@ -26,6 +27,7 @@ class Manifest(dict):
     def __init__(self, data: dict):
         super().__init__(data)
         self.sources: dict[str, str] = {}
+        self.inputs: dict[Path, bytes] = {}
 
 
 def source_path(manifest: dict, key: str) -> Path:
@@ -50,22 +52,26 @@ def _must(d: Path, origin: str) -> Path:
     return d.resolve()
 
 
-def _read_sections(path: Path, m: Manifest) -> None:
+def _references(m: Manifest) -> dict:
     if "schema_version" not in m:
         if "sections" in m:
             raise ManifestInvalid("sections 참조에는 schema_version: 2 를 지정하세요")
-        return
+        return {}
     version = m.pop("schema_version")
     if type(version) is not int or version != 2:
-        raise ManifestInvalid(f"지원하지 않는 schema_version: {version!r} (분리 형식은 정수 2)")
+        raise ManifestInvalid(f"지원하지 않는 schema_version: {version!r}. --standard 로 호환되는 표준을 지정하세요")
     extra = m.keys() - {"standard", "project_profile", "scan", "sections"}
     if extra:
         raise ManifestInvalid(f"형식 2에서는 인라인 영역·추가 키를 제거하세요: {', '.join(map(str, extra))}")
     refs = m.pop("sections", None)
     if not isinstance(refs, dict) or set(refs) != set(_SECTIONS):
         raise ManifestInvalid(f"sections 에 {', '.join(_SECTIONS)} 다섯 경로만 선언하세요 (입력: {refs!r})")
-    seen = {path.stat()}
-    for key in _SECTIONS:
+    return refs
+
+
+def _read_sections(path: Path, m: Manifest, refs: dict) -> None:
+    seen = {p.stat() for p in m.inputs}
+    for key in refs:
         rel = refs[key]
         try:
             target = safe_path(path.parent, rel)
@@ -75,7 +81,7 @@ def _read_sections(path: Path, m: Manifest) -> None:
             if any(os.path.samestat(info, previous) for previous in seen):
                 raise ManifestInvalid("중복·순환 참조입니다. 서로 다른 영역 파일을 지정하세요")
             seen.add(info)
-            data = load(target, manifest=True)
+            data = load(target, manifest=True, capture=m.inputs)
             if not data or data.keys() & {"sections", "schema_version", *_SECTIONS}:
                 raise ManifestInvalid("중첩 참조나 영역 이름으로 감싸지 말고 영역의 본문을 직접 선언하세요")
         except (AutodocsError, OSError, UnicodeError) as exc:
@@ -107,17 +113,46 @@ def _normalize_legacy(m: Manifest) -> None:
         del layer["dir"]
 
 
-def load_manifest(standard_dir: Path) -> Manifest:
+@dataclass
+class Entry:
+    """버전 선택에 필요한 진입점과 마커 선언만 먼저 읽는다."""
+
+    manifest: Manifest
+    remaining: dict | None
+
+    def complete(self) -> Manifest:
+        m = self.manifest
+        if self.remaining is None:
+            return m
+        path = Path(m["_dir"]) / MANIFEST
+        try:
+            _read_sections(path, m, self.remaining)
+            validate(m, sources=m.sources)
+            _normalize_legacy(m)
+            self.remaining = None
+        except (AutodocsError, OSError, UnicodeError) as exc:
+            raise ManifestInvalid(f"{path} — {exc}") from exc
+        return m
+
+
+def read_entry(standard_dir: Path) -> Entry:
     path = safe_path(standard_dir, MANIFEST)
     try:
-        m = Manifest(load(path, manifest=True))
-        _read_sections(path, m)
-        validate(m, sources=m.sources)
-        m["_dir"] = str(standard_dir.resolve())
-        _normalize_legacy(m)
+        if not path.is_file():
+            raise ManifestInvalid("일반 파일이 아닙니다")
+        m = Manifest({})
+        m.update(load(path, manifest=True, capture=m.inputs))
+        refs = _references(m)
+        if refs:
+            _read_sections(path, m, {"compliance": refs.pop("compliance")})
+        m["_dir"] = str(path.parent)
+        return Entry(m, refs)
     except (AutodocsError, OSError, UnicodeError) as exc:
         raise ManifestInvalid(f"{path} — {exc}") from exc
-    return m
+
+
+def load_manifest(standard_dir: Path) -> Manifest:
+    return read_entry(standard_dir).complete()
 
 
 def template_path(manifest: dict, rel: str) -> Path:
