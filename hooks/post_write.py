@@ -6,7 +6,7 @@ hooks.json 의 `if` 로 docs/ 아래 .md 만 걸리지만, 방어적으로 다�
 """
 from pathlib import Path
 
-from _common import emit, find_root, guarded, read_payload, run_audit
+from _common import emit, guarded, load_project, read_payload, run_audit
 
 
 def main() -> None:
@@ -14,14 +14,14 @@ def main() -> None:
     fp = (payload.get("tool_input") or {}).get("file_path")
     if not fp:
         return
-    root = find_root(payload)
+    target = load_project(payload)
     try:
-        rel = Path(fp).resolve().relative_to(root).as_posix()
+        rel = Path(fp).resolve().relative_to(target.root).as_posix()
     except ValueError:
         return
     if not rel.endswith(".md"):
         return
-    _, report = run_audit(root)
+    report = run_audit(target)
     mine = [f for f in report.findings if f.path == rel]
     if not mine:
         return

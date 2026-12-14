@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from autodocs import cli
+from autodocs.features import checks
+from autodocs.foundation import Context
 from autodocs.platform import fs, yaml_io
 
 
@@ -70,26 +72,33 @@ def test_invalid_standard_stops_before_execution(workspace, capsys, monkeypatch,
     assert _tree(project) == before
 
 
-@pytest.mark.parametrize("check_id", ["C09", "C11"])
 @pytest.mark.parametrize("severity", ["warning", "error", "info"])
-def test_meta_severity_controls_report_and_exit(workspace, capsys, check_id, severity):
+def test_c09_compatibility_check_uses_declared_severity(manifest, profile, tmp_path, severity):
+    # 호환 검사 단위의 동작을 보존한다. 엄격한 CLI는 버전 선택 실패 시 C09 실행 전에 종료한다.
+    model = copy.deepcopy(manifest)
+    model["standard"]["version"] = "different"
+    spec = next(c for c in model["compliance"]["checks"] if c["id"] == "C09")
+    spec["severity"] = severity
+    ctx = Context(model, fs.scan(tmp_path, model["scan"]), profile)
+    assert [f.severity.value for f in checks.run_all(ctx) if f.check_id == "C09"] == [severity]
+
+
+@pytest.mark.parametrize("severity", ["warning", "error", "info"])
+def test_c11_severity_controls_report_and_exit(workspace, capsys, severity):
     model, path, project = workspace
-    assert _run(workspace, "init") == 0
-    capsys.readouterr()
-    if check_id == "C09":
-        model["standard"]["version"] = "different"
-    else:
-        (project / "AGENTS.md").write_text("missing pointer\n", encoding="utf-8")
-    spec = next(c for c in model["compliance"]["checks"] if c["id"] == check_id)
+    spec = next(c for c in model["compliance"]["checks"] if c["id"] == "C11")
     spec["severity"] = severity
     yaml_io.dump(model, path)
+    assert _run(workspace, "init") == 0
+    capsys.readouterr()
+    (project / "AGENTS.md").write_text("missing pointer\n", encoding="utf-8")
 
     for command in ("audit", "check"):
         assert _run(workspace, command) == int(command == "check" and severity == "error")
         report = json.loads(capsys.readouterr().out)
         assert report["ok"] == (severity != "error")
         assert report["state"] == ("partial" if severity == "error" else "compliant")
-        assert [(f["check_id"], f["severity"]) for f in report["findings"]] == [(check_id, severity)]
+        assert [(f["check_id"], f["severity"]) for f in report["findings"]] == [("C11", severity)]
 
 
 @pytest.mark.parametrize("severity", ["error", "warning"])

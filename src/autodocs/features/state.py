@@ -26,8 +26,10 @@ def has_code(manifest: dict, snapshot: Snapshot) -> bool:
     return n >= rule["min_source_files"]
 
 
-def judge(manifest: dict, snapshot: Snapshot, findings: list[Finding]) -> State:
-    if not snapshot.has_file(marker_rel(manifest)):
+def judge(manifest: dict, snapshot: Snapshot, findings: list[Finding], *, adopted: bool | None = None) -> State:
+    if adopted is None:
+        adopted = snapshot.has_file(marker_rel(manifest))
+    if not adopted:
         return State.LEGACY if has_code(manifest, snapshot) else State.NEW
     if any(f.severity == Severity.ERROR for f in findings):
         return State.PARTIAL

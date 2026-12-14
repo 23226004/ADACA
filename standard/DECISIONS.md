@@ -4,7 +4,7 @@
 
 결정이 엔진(init/audit)의 동작을 직접 바꾸는 순서대로 배열했다. D-01 ~ D-05 가 결정되면 엔진 구현을 시작할 수 있다.
 
-**현황 (2026-09-14):** D-01, D-02, D-03, D-04, D-05 확정. D-02(프리셋), D-06~D-10 은 열려 있으나 엔진 골격 구현을 막지 않는다 — 기본값으로 진행하고 확정 시 manifest 값만 바꾼다.
+**2026-12-14 현황** · D-01~D-05의 기본 결정과 D-07의 버전 선택을 구현했다. D-02의 프리셋 범위, D-06, D-08~D-10은 검토 중이다.
 
 ---
 
@@ -75,9 +75,31 @@
 
 ## D-07. 표준 버전 관리
 
-표준 자체도 바뀐다. 프로젝트가 표준 버전을 pin 하지 않으면 `audit` 결과가 표준 개정 시점에 따라 달라진다.
+**2026-12-14 · AC-04 구현** — 같은 엔진과 프로젝트 파일에서 기본판이 바뀌어도 채택한 규칙을 적용한다. 배포 때 이미 사용한 배포판·버전 조합에 다른 내용을 넣지 않는다. 파일 형식 번호는 `schema_version`, 규칙 묶음의 식별자는 `standard.edition`과 `standard.version`이다.
 
-결정 필요: SemVer 로 관리하고 프로젝트가 `.standard/project.yaml` 에 pin 하는 안. 표준 개정 시 마이그레이션 책임(엔진 `migrate` 명령 vs 수동).
+### 버전 선택
+
+1. 엔진은 기본판의 `compliance.marker.path`에서 마커를 한 번 읽는다. 마커가 없으면 기본판을 사용한다. 판별 가능한 모든 지원 버전은 같은 마커 경로를 유지한다.
+2. 채택한 배포판과 버전이 기본판과 다르면 `versions/index.yaml`에서 정확히 일치하는 항목을 찾는다. 색인의 `path`는 기본 표준 루트 기준의 상대 경로다. 마커의 값을 경로로 사용하거나 온라인으로 검색하지 않는다.
+3. 신규 마커에는 `standard_edition`, `standard_version`, `standard_digest`를 함께 쓴다. 예전 마커에서 배포판을 생략했다면 기본판의 배포판을 쓰고, 버전은 정확히 일치시킨다. 처음부터 지문이 없었다면 채택 당시의 내용까지 증명할 수 없다. 마커는 자동 갱신하지 않는다.
+
+### 배포용 색인 생성
+
+아래 예시는 새 기본판 옆에 이전 표준 디렉터리 전체를 `standard/versions/previous/`로 복사해 둔 경우다. 각 디렉터리는 자체 진입점, 영역 파일, 템플릿과 동봉 가이드를 가진다. 이전 버전이 없으면 색인을 생략할 수 있다.
+
+```bash
+PYTHONPATH=src python tools/build_standard_index.py --standard standard versions/previous > standard/versions/index.yaml.new &&
+  mv standard/versions/index.yaml.new standard/versions/index.yaml
+```
+
+여러 디렉터리는 공백으로 구분해 모두 넘긴다. [색인 생성기](../tools/build_standard_index.py)는 중복 식별자, 마커 위치 차이와 실행할 수 없는 검사를 거부한다. 생성한 `versions` 목록의 항목은 `edition`, `version`, `path`, `digest`를 갖는다. 엔진은 선택한 디렉터리의 실제 식별자와 지문을 대조한다.
+
+지문은 진입점, 참조한 영역 파일과 템플릿, 표준 루트의 `guides/` 및 `docs/guides/`에 동봉한 Markdown 파일의 원본 바이트를 대상으로 한다. 각 파일의 상대 경로를 정렬한 뒤 UTF-8 경로, NUL 한 바이트, 파일의 SHA-256 해시 32바이트를 순서대로 이어 SHA-256을 계산한다. 결과는 소문자 16진수 64자리다. 색인, 이전 버전 트리, 별도 지문 파일은 제외한다. 지문은 내용 변화를 감지한다. 배포자의 신원을 증명하려면 별도 서명이 필요하다.
+
+### 복구와 수동 전환
+
+- 누락·지문 불일치·미지원 형식은 판정 전에 종료 2로 멈춘다. `--override`로 건너뛸 수 없다. 원본 묶음과 색인을 복원하거나 `autodocs --standard /path/to/original/standard --root /path/to/project check --json`으로 확인한다.
+- 버전 전환은 프로젝트 복사본에서 새 표준과 신규 마커를 함께 시험한다. 이전 마커의 프로필을 보존하고 `check --json`과 파일 차이를 검토한 뒤 반영한다. 되돌릴 때는 이전 표준과 마커, 전환 중 수정한 파일을 함께 복원한다.
 
 ## D-08. Release Note 위치
 

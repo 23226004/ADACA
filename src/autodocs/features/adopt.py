@@ -9,24 +9,29 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autodocs.features import checks, init, layout, profile as profile_mod
+from autodocs.features import checks, init, layout, project
 from autodocs.features.checks.structure import Resolver
 from autodocs.foundation import Profile, norm_rel
 from autodocs.platform import fs
 
 
 def run(manifest: dict, root: Path, profile: Profile, *, with_adapters: bool = True) -> tuple[init.InitResult, str]:
+    return execute(project.load(manifest, root), profile, with_adapters=with_adapters)
+
+
+def execute(target: project.Project, profile: Profile, *, with_adapters: bool) -> tuple[init.InitResult, str]:
+    manifest = target.manifest
     checks.bind(manifest)
+    selected = target.for_write(profile)
     plan_rel = norm_rel(manifest["compliance"]["adopt_plan"])
-    snap_before = fs.scan(root, manifest["scan"])
-    selected = profile_mod.select(manifest, snap_before.root, profile, snap_before)
+    snap_before = fs.scan(target.root, manifest["scan"])
     paths = layout.resolve(manifest, selected)
     preset = layout.preset_of(manifest, selected)
     resolver = Resolver(snap_before, paths.layer_dirs, preset, manifest["scan"])
     unclassified = sorted(f for f in snap_before.source_files
                           if resolver.layer_of_path(f) is None and not _outside_scope(manifest, preset, f))
     plan = _plan(manifest, selected, paths.layer_dirs, unclassified)
-    res = init.create_files(manifest, snap_before.root, selected, paths, with_adapters=with_adapters,
+    res = init.create_files(target, selected, paths, with_adapters=with_adapters,
                             requested=profile, plan=(plan_rel, plan))
     return res, plan_rel
 

@@ -25,6 +25,11 @@ def _validate_profile(schema: object, errs: list[str]) -> dict:
         if not isinstance(spec, dict) or spec.get("type") not in _PROFILE_TYPES:
             errs.append(f"{path}.type 은 {sorted(_PROFILE_TYPES)} 중 하나")
             continue
+        if field in ("standard_version", "standard_edition", "standard_digest"):
+            if spec["type"] != "string" or "default" in spec:
+                errs.append(f"{path} 는 기본값 없는 문자열이어야 합니다")
+            if field != "standard_version" and spec.get("required"):
+                errs.append(f"{path} 는 기존 마커와 호환되도록 선택 필드로 선언하세요")
         if spec["type"] == "enum" and not isinstance(spec.get("values"), list):
             errs.append(f"{path}.values 는 목록")
         if "required" in spec and not isinstance(spec["required"], bool):
@@ -121,6 +126,10 @@ def validate(m: dict, *, sources: dict[str, str] | None = None) -> None:
     # standard
     need(m["standard"], "version", "standard")
     typed(m["standard"], "version", str, "standard")   # YAML 1.0 → float 이 되면 profile 검증이 실패한다
+    for field in ("edition", "version"):
+        value = m["standard"].get(field, "adaca" if field == "edition" else "")
+        if not isinstance(value, str) or not value or value.strip() != value:
+            errs.append(f"standard.{field} 에 비어 있지 않은 문자열을 지정하세요")
 
     schema = _validate_profile(m["project_profile"].get("schema"), errs)
 

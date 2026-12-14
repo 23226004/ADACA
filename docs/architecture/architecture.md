@@ -38,21 +38,23 @@ flowchart LR
 
 | 컴포넌트 | 계층 | 책임 |
 |---|---|---|
-| `foundation/types.py` | L0 | Snapshot, Finding, Diagnostic, Profile, ProjectLayout, Context, Report, State, Severity |
+| `foundation/types.py` | L0 | Snapshot, Finding, Diagnostic, Profile, StandardRef, ProjectLayout, Context, Report, State, Severity |
 | `foundation/errors.py` | L0 | 엔진 예외 (CLI 가 exit 2 로 매핑) |
 | `platform/fs.py` | L1 | `scan(root)` — os.walk 한 번으로 Snapshot 생성. 파일 쓰기 (`write_text` 는 덮어쓰지 않음) |
 | `platform/standard.py` | L1 | 표준 탐색 및 단일·분리 형식 정규화. 명시한 위치가 잘못되면 중단한다 |
+| `platform/versions.py` | L1 | 배포판·버전 색인 조회, 마커 위치와 실제 식별자 대조, SHA-256 지문 계산 |
 | `platform/yaml_io.py`, `platform/manifest_schema.py` | L1 | 표준 YAML 중복 키 검사, 자료형·조건식·참조 검증. 문서 조건 문법은 layout과 공유한다 |
 | `foundation/paths.py` | L0 | `norm_rel`(상대 경로 정규형), `safe_path`(심링크 목적지가 root 안일 때만 허용) |
 | `platform/imports.py` | L1 | 소스에서 import 문자열 추출 (Python ast, TS/C# 정규식) |
 | `features/layout.py` | L2 | 표준과 프로필에서 명령당 한 번 `ProjectLayout`을 계산한다 |
-| `features/profile.py` | L2 | 프로젝트 마커 읽기·검증·직렬화 |
+| `features/project.py` | L2 | 명령마다 마커를 한 번 읽고 선택한 표준, 지문, 프로필과 입력 오류를 묶는다 |
+| `features/profile.py` | L2 | 선택한 스키마로 프로필 검증, 신규 마커 직렬화 |
 | `features/state.py` | L2 | 마커·코드·error 유무 → 4상태 판정 |
 | `features/checks/` | L2 | `bind`가 선언과 실제 검사 함수를 연결하고 대상 형식을 검증한다. `run_all`은 선언 순서대로 실행해 규칙 위반에 심각도를 적용한다. `structure.Resolver`가 import를 계층에 매핑한다 |
 | `features/render.py` | L2 | 문서 위치 기준 상대 링크와 포인터 본문 생성, 미치환 변수와 필수 제목 검사 |
 | `features/init.py` | L2 | 모든 출력 경로를 사전 점검한 뒤 디렉터리·문서·포인터·도입 계획·마커 생성 |
 | `features/adopt.py` | L2 | init + 미분류 소스 목록을 PROP-000 계획서로 |
-| `features/audit.py` | L2 | scan → profile → checks → judge |
+| `features/audit.py` | L2 | 표준·프로필 선택 → scan → checks → judge |
 | `features/report.py` | L2 | text / json 렌더링 |
 | `cli.py` | 진입점 | argparse. 판단 없음 |
 | `bin/autodocs` | 어댑터 | 설치 없는 런처. 저장소의 src/·standard/ 를 고정 사용 |
@@ -66,12 +68,19 @@ sequenceDiagram
     participant A as 어댑터/사람
     participant C as cli
     participant S as platform.standard
+    participant P as features.project
+    participant V as platform.versions
     participant FS as platform.fs
     participant K as features.checks
     participant J as features.state
 
     A->>C: autodocs --root P audit
-    C->>S: locate + load_manifest
+    C->>S: locate + read_entry
+    C->>P: load(entry, root)
+    P->>P: 마커 1회 읽기
+    P->>V: resolve(edition, version, digest)
+    V-->>P: 선택한 manifest와 StandardRef
+    P-->>C: Project (표준, 프로필, 입력 오류)
     C->>K: bind(manifest)
     K-->>C: 실행할 검사 목록
     C->>FS: scan(P) — 디스크 1회
@@ -98,10 +107,16 @@ sequenceDiagram
 
 `schema_version`이 없는 기존 단일 파일도 같은 여덟 키와 템플릿 루트 `_dir`로 읽는다. 원본 경로는 진단용으로 따로 보관한다. 문서와 `top_level`의 경로·필수 여부가 같거나 `layers[].dir`가 generic 프리셋의 해당 경로와 같으면 이전 중복을 합친다. 충돌은 양쪽 선언을 표시해 거부한다. 형식 2에서는 중복을 허용하지 않는다.
 
+### 버전 선택과 검증
+
+CLI와 훅은 같은 [프로젝트 로더](../../src/autodocs/features/project.py)를 호출한다. 기본판에서 진입점과 마커 위치를 먼저 파악한다. 마커가 가리키는 배포판·버전을 선택한 후 그 묶음의 파일을 검증한다. 선택하지 않은 기본판의 문서, 템플릿, 스캔 정책, 프로필 기본값은 기존 프로젝트의 결과에 영향을 주지 않는다. 생성기는 지문 계산에 사용한 템플릿 바이트로 렌더링한다.
+
+[버전 선택과 복구](../../standard/DECISIONS.md#d-07-표준-버전-관리)에 실패하면 대상 트리 스캔과 쓰기 전에 중단한다. 마커 자체의 읽기·구문·프로필 오류는 `C00`과 `partial`로 보고한다. 이 경우 추측한 프로필로 검사를 실행하지 않는다. 훅은 세션을 차단하지 않고 오류를 알린다.
+
 ### 표준 검증과 프로젝트 판정
 
-1. `standard.load_manifest`가 표준 전용 YAML 로더로 같은 매핑에 반복된 키를 거부한다. 조건식은 프로젝트 마커가 없어도 프로필 스키마와 대조한다. 프로젝트 마커와 OpenAPI는 기존 YAML 로더를 사용한다.
-2. `audit`과 `check`는 `audit.run`에서, `init`과 `adopt`는 각 진입점에서 `checks.bind`를 호출한다. 미등록 함수나 지원하지 않는 `applies_to`는 프로젝트 탐색·생성 전에 표준 오류로 종료한다. 훅은 기존처럼 실패를 세션 차단으로 전환하지 않는다.
+1. `standard.read_entry`와 `Entry.complete`가 표준 전용 YAML 로더로 같은 매핑에 반복된 키를 거부한다. 조건식은 프로젝트 마커가 없어도 프로필 스키마와 대조한다. 프로젝트 마커와 OpenAPI는 기존 YAML 로더를 사용한다.
+2. `audit`과 `check`는 `audit.execute`에서, `init`과 `adopt`는 각 진입점에서 `checks.bind`를 호출한다. 미등록 함수나 지원하지 않는 `applies_to`는 프로젝트 탐색·생성 전에 표준 오류로 종료한다. 훅은 기존처럼 실패를 세션 차단으로 전환하지 않는다.
 3. `init`과 `adopt`는 기존 마커의 선택을 우선한다. `$document_index`와 컨텍스트 본문은 비활성 조건부 문서를 제외한다. 포인터와 C11은 같은 프로젝트 루트 기준 경로를 사용한다. 도입 계획까지 먼저 준비하고 C06과 같은 제목 규칙, 미치환 변수, 심볼릭 링크와 출력 경로 충돌을 확인한다. 모든 검사를 통과한 뒤 새 파일만 쓰며 마커를 마지막에 만든다. 디스크 오류가 생기면 생성·유지·실패 경로를 보고한다. 이미 쓴 파일은 남으므로 재실행 후 `check`로 확인한다.
 4. `run_all`이 규칙 위반에 선언한 심각도를 적용한다. `Diagnostic`은 분석 한계와 권고에 지정한 수준을 보존한다. 입력 오류는 별도 오류로 보고한다. JSON 필드와 상태 판정 방식은 유지한다.
 

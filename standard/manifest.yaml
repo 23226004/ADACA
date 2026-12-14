@@ -40,7 +40,9 @@ project_profile:
     has_api:         { type: bool,    default: false }   # → docs.api 필수 여부
     has_database:    { type: bool,    default: false }   # → docs.database 필수 여부
     layout_preset:   { type: string,  default: generic } # → structure.presets 중 하나 [D-02]
-    standard_version: { type: string, required: true }  # pin 된 표준 버전 [D-07]
+    standard_version: { type: string, required: true }  # D-07. 선택한 표준의 정확한 버전
+    standard_edition: { type: string }                 # 이전 마커에서는 생략 가능
+    standard_digest:  { type: string }                 # 신규 마커의 SHA-256 지문
 
 # -----------------------------------------------------------------------------
 # 1b. 스캔 정책 — 엔진이 파일 시스템을 볼 때의 규칙 (코드에 기본값 없음)
