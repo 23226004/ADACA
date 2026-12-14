@@ -19,7 +19,20 @@ def load(manifest: dict, snapshot: Snapshot) -> Profile | None:
     rel = marker_rel(manifest)
     if not snapshot.has_file(rel):
         return None
-    return from_dict(manifest, yaml_io.load(snapshot.root / rel))
+    return from_dict(manifest, yaml_io.loads(snapshot.read(rel), where=rel))
+
+
+def select(manifest: dict, root: Path, requested: Profile, snapshot: Snapshot | None = None) -> Profile:
+    """재실행 시 마커를 보존하고 그 선택값으로 누락분만 복구한다."""
+    rel = marker_rel(manifest)
+    path = fs.safe_path(root, rel)
+    if not path.exists() and not path.is_symlink():
+        return requested
+    if not path.is_file():
+        raise ProfileInvalid(f"프로젝트 마커가 일반 파일이 아닙니다: {path}")
+    if snapshot is not None and snapshot.has_file(rel):
+        return from_dict(manifest, yaml_io.loads(snapshot.read(rel), where=str(path)))
+    return from_dict(manifest, yaml_io.load(path))
 
 
 def from_dict(manifest: dict, raw: dict) -> Profile:
@@ -49,13 +62,8 @@ def from_dict(manifest: dict, raw: dict) -> Profile:
     return Profile(**known, extra=extra)
 
 
-def save(manifest: dict, root: Path, profile: Profile) -> tuple[str, bool]:
-    """마커 생성. 이미 있으면 절대 덮어쓰지 않는다 (init 재실행이 프로필을 바꾸면 안 된다). (rel, created)"""
+def render(profile: Profile) -> str:
+    """다른 출력물과 함께 쓰기 전에 직렬화를 마친다."""
     data = asdict(profile)
     data.update(data.pop("extra"))
-    rel = marker_rel(manifest)
-    path = fs.safe_path(root, rel)
-    if path.exists() or path.is_symlink():
-        return rel, False
-    yaml_io.dump(data, path)
-    return rel, True
+    return yaml_io.dumps(data)

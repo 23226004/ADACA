@@ -13,5 +13,5 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root
 ```
 
 4. 출력의 `+`(생성) / `=`(유지) 목록을 그대로 보여준다. `!` 경고가 있으면 함께 보여준다.
-5. 생성된 `docs/context/project-context.md` 를 열어 `_TODO_`/`_이탤릭_` 자리를 사용자와 함께 채운다. 이 문서가 이후 모든 AI 작업의 출발점이다. README 의 프로젝트 목적도 같이 채운다.
+5. 매니페스트의 `sections.docs`가 가리키는 파일을 표준 루트에서 읽는다. `types.project_context.path`에 생성된 문서를 열어 `_TODO_`/`_이탤릭_` 자리를 사용자와 함께 채운다. 이 문서가 이후 모든 AI 작업의 출발점이다. `types.readme.path` 문서의 프로젝트 목적도 같이 채운다.
 6. 마지막에 `check` 를 실행해 compliant 를 확인한다.

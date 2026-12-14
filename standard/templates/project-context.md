@@ -21,7 +21,7 @@ _한 문단. 목적, 사용자, 핵심 제약._
 
 ## 아키텍처 요약
 
-계층 구조 (상세: `docs/architecture/architecture.md`)
+계층 구조 $architecture_link
 
 $layer_dirs
 
@@ -30,9 +30,8 @@ $layer_dirs
 ## 공통 규칙
 
 - 코드와 문서는 같은 PR 에서 함께 변경한다. 변경 영향이 있는 문서만 갱신한다.
-- API 계약은 `docs/api/openapi.yaml` 이 단일 원천이다. Markdown 에 중복 작성하지 않는다.
-- 구조·ERD 는 Mermaid 로 그린다.
-- 중요한 기술 결정은 `docs/adr/ADR-nnn.md` 로 남긴다 (이유와 대안 포함).
+- 구조·ERD는 Mermaid로 그린다.
+$context_notes
 - 작업 시작: `autodocs audit` · 작업 종료: `autodocs check` 통과.
 
 ## 용어집

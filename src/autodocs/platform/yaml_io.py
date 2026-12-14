@@ -47,7 +47,10 @@ def loads(text: str, *, where: str = "<text>", manifest: bool = False) -> dict:
     return data
 
 
+def dumps(data: dict) -> str:
+    return yaml.safe_dump(dict(data), allow_unicode=True, sort_keys=False)
+
+
 def dump(data: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+    path.write_text(dumps(data), encoding="utf-8")

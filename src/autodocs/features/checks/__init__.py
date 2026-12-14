@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 
+from autodocs.features import layout
 from autodocs.foundation import AutodocsError, Context, Diagnostic, Finding, ManifestInvalid, ProfileInvalid, Severity
-from autodocs.platform.standard import MANIFEST
+from autodocs.platform.standard import source_path
 
 from . import docs, meta, structure
 
@@ -39,7 +39,7 @@ _TARGET_FORMAT = {
 
 def bind(manifest: dict) -> list[tuple[dict, Check]]:
     """L1 스키마 검증을 통과한 선언을 실제 검사와 연결한다."""
-    source = Path(manifest.get("_dir", ".")) / MANIFEST
+    source = source_path(manifest, "compliance")
     bound = []
     for spec in manifest["compliance"]["checks"]:
         fn = REGISTRY.get(spec["name"])
@@ -61,6 +61,12 @@ def run_all(ctx: Context, bound: list[tuple[dict, Check]] | None = None) -> list
     out: list[Finding] = []
     if bound is None:
         bound = bind(ctx.manifest)
+    try:
+        ctx = replace(ctx, layout=layout.for_context(ctx))
+    except ProfileInvalid as exc:
+        c = ctx.manifest["compliance"]
+        out.append(Finding(c["input_error_id"], Severity.ERROR, str(exc), c["marker"]["path"]))
+        ctx = replace(ctx, profile=None, layout=layout.resolve(ctx.manifest, None))
     for spec, fn in bound:
         sev = Severity(spec.get("severity", "error"))
         try:

@@ -6,9 +6,33 @@ manifest 는 일반 규칙, profile 은 프로젝트 선언. 둘을 합쳐 구�
 from __future__ import annotations
 
 import re
+from pathlib import PurePosixPath
 
-from autodocs.foundation import ManifestInvalid, Profile, ProfileInvalid, norm_rel
+from autodocs.features.profile import marker_rel
+from autodocs.foundation import Context, ManifestInvalid, Profile, ProfileInvalid, ProjectLayout, norm_rel
 from autodocs.platform.manifest_schema import parse_when
+
+
+def resolve(manifest: dict, profile: Profile | None) -> ProjectLayout:
+    types = manifest["docs"]["types"]
+    layers = layer_dirs(manifest, profile)
+    if len(set(layers.values())) != len(layers):
+        raise ManifestInvalid(f"structure.presets 의 계층 경로가 치환 후 중복됩니다: {layers}")
+    return ProjectLayout(
+        doc_paths={k: path for k, spec in types.items() if (path := doc_path(spec))},
+        required_keys=tuple(required_docs(manifest, profile)),
+        optional_dirs={k: str(PurePosixPath(norm_rel(s["path"])).parent) for k, s in optional_docs(manifest).items()},
+        required_dirs=tuple(required_dirs(manifest)),
+        required_files=tuple(required_top_files(manifest)),
+        layer_dirs=layers,
+        pointers={k: norm_rel(ad["pointer_file"]) for k, ad in manifest["adapters"].items() if ad.get("pointer_file")},
+        marker=marker_rel(manifest),
+    )
+
+
+def for_context(ctx: Context) -> ProjectLayout:
+    """단일 검사 직접 호출도 지원한다. run_all은 모든 검사에 같은 결과를 전달한다."""
+    return ctx.layout or resolve(ctx.manifest, ctx.profile)
 
 
 def _when_ok(expr: str | None, profile: Profile | None) -> bool:
@@ -65,11 +89,7 @@ def layer_dirs(manifest: dict, profile: Profile | None) -> dict[str, str]:
 
     placeholder 는 정제된 값만 치환한다 ({package}=snake, {Name}=Pascal). 원문 name 은 경로에 넣지 않는다.
     """
-    preset = (profile.layout_preset if profile else "generic") or "generic"
-    presets = manifest["structure"].get("presets", {})
-    if preset not in presets:
-        raise ProfileInvalid(f"알 수 없는 layout_preset: {preset!r} (가능: {', '.join(presets)})")
-    raw = presets[preset]["layer_dirs"]
+    raw = preset_of(manifest, profile)["layer_dirs"]
     name = profile.name if profile else "project"
     subs = {"Name": lambda: _pascal(name), "package": lambda: _snake(name)}   # placeholder 가 실제 있을 때만 정제
     return {lid: norm_rel(_fill(path, subs)) for lid, path in raw.items()}
@@ -80,7 +100,7 @@ def layer_order(manifest: dict) -> list[str]:
 
 
 def preset_of(manifest: dict, profile: Profile | None) -> dict:
-    name = (profile.layout_preset if profile else "generic") or "generic"
+    name = profile.layout_preset if profile else default_preset(manifest, "")
     presets = manifest["structure"]["presets"]
     if name not in presets:
         raise ProfileInvalid(f"알 수 없는 layout_preset: {name!r} (가능: {', '.join(presets)})")
@@ -88,11 +108,11 @@ def preset_of(manifest: dict, profile: Profile | None) -> dict:
 
 
 def default_preset(manifest: dict, language: str) -> str:
-    """언어의 기본 preset (preset.default_for). 없으면 generic."""
+    """언어의 기본 preset (preset.default_for). 없으면 프로필 스키마 기본값."""
     for name, p in manifest["structure"]["presets"].items():
         if language in p.get("default_for", []):
             return name
-    return "generic"
+    return manifest["project_profile"]["schema"]["layout_preset"].get("default", "generic")
 
 
 def preset_warning(manifest: dict, profile: Profile | None) -> str | None:

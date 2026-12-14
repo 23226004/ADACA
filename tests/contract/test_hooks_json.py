@@ -109,8 +109,8 @@ def test_commands_and_skill_exist_and_have_frontmatter():
 
 def test_manifest_adapter_declaration_matches_plugin():
     """manifest adapters.claude 가 약속한 커맨드/스킬/훅이 실제로 있다."""
-    import yaml
-    m = yaml.safe_load((REPO / "standard" / "manifest.yaml").read_text(encoding="utf-8"))
+    from autodocs.platform import standard
+    m = standard.load_manifest(REPO / "standard")
     provides = {k: v for d in m["adapters"]["claude"]["provides"] for k, v in d.items()}
     for c in provides["commands"]:
         assert (REPO / "commands" / f"{c}.md").is_file(), c

@@ -16,20 +16,20 @@ def _f(msg: str, path: str | None = None, hint: str | None = None) -> Finding:
 
 def required_dirs_present(ctx: Context) -> list[Finding]:
     """디렉터리 + 문서 타입이 아닌 필수 파일. 문서 타입 파일(README 등)은 C01 이 보고하므로 중복 제외."""
-    doc_paths = {layout.doc_path(s) for s in ctx.manifest["docs"]["types"].values()}
-    out = [_f(f"필수 디렉터리 없음: {d}/", d) for d in layout.required_dirs(ctx.manifest) if not ctx.snapshot.has_dir(d)]
-    out += [_f(f"필수 파일 없음: {p}", p) for p in layout.required_top_files(ctx.manifest)
-            if p not in doc_paths and not ctx.snapshot.has_file(p)]
+    paths = layout.for_context(ctx)
+    out = [_f(f"필수 디렉터리 없음: {d}/", d) for d in paths.required_dirs if not ctx.snapshot.has_dir(d)]
+    out += [_f(f"필수 파일 없음: {p}", p) for p in paths.required_files if not ctx.snapshot.has_file(p)]
     return out
 
 
 def layer_dirs_present(ctx: Context) -> list[Finding]:
-    dirs = layout.layer_dirs(ctx.manifest, ctx.profile)
+    paths = layout.for_context(ctx)
+    dirs = paths.layer_dirs
     out = [_f(f"계층 디렉터리 없음: {lid} → {d}/", d, "autodocs init 이 생성. 기존 코드는 adopt 계획에 따라 이동")
            for lid, d in dirs.items() if not ctx.snapshot.has_dir(d)]
     warn = layout.preset_warning(ctx.manifest, ctx.profile)
     if warn:
-        out.append(Diagnostic(_H, Severity.WARNING, warn, ctx.manifest["compliance"]["marker"]["path"]))
+        out.append(Diagnostic(_H, Severity.WARNING, warn, paths.marker))
     return out
 
 
@@ -38,7 +38,7 @@ def dependency_direction(ctx: Context) -> list[Finding]:
 
     파일당 한 번 읽는다. 파싱 실패·미지원 언어는 INFO 로 남겨 조용히 통과시키지 않는다.
     """
-    dirs = layout.layer_dirs(ctx.manifest, ctx.profile)
+    dirs = layout.for_context(ctx).layer_dirs
     allowed = layout.allowed_edges(ctx.manifest)
     resolver = Resolver(ctx.snapshot, dirs, layout.preset_of(ctx.manifest, ctx.profile), ctx.manifest["scan"])
     languages = ctx.manifest["scan"]["source_ext"]

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from autodocs.foundation import ManifestInvalid, Severity
+from autodocs.foundation import ManifestInvalid, PathEscape, Severity, norm_rel
 
 _SEVERITY = tuple(level.value for level in Severity)
 _REQUIREMENT = ("required", "conditional", "optional")
@@ -94,13 +94,23 @@ def _validate_checks(checks: object, types: dict, errs: list[str]) -> None:
                     errs.append(f"{path}.applies_to 에 알 수 없는 문서: {key}")
 
 
-def validate(m: dict) -> None:
+def validate(m: dict, *, sources: dict[str, str] | None = None) -> None:
     errs: list[str] = []
     need = lambda d, key, path: (errs.append(f"{path}.{key} 누락") or False) if key not in d else True  # noqa: E731
 
     def typed(d, key, t, path):
         if key in d and not isinstance(d[key], t):
             errs.append(f"{path}.{key} 는 {getattr(t, '__name__', t)} 이어야 함 (실제 {type(d[key]).__name__})")
+
+    def path_key(value, key):
+        try:
+            rel = norm_rel(value)
+        except PathEscape as exc:
+            errs.append(f"{key} — {exc}")
+            return None
+        if not rel:
+            errs.append(f"{key} 에 비어 있지 않은 상대 경로를 지정하세요")
+        return rel
 
     for k in ("standard", "project_profile", "scan", "docs", "structure", "workflow", "compliance", "adapters"):
         need(m, k, "manifest")
@@ -122,6 +132,10 @@ def validate(m: dict) -> None:
         errs.append("scan.source_ext 는 {'.ext': language} 매핑")
     need(sc, "keep_file", "scan")
     typed(sc, "keep_file", str, "scan")
+    keep = sc.get("keep_file")
+    if isinstance(keep, str) and keep:
+        if path_key(keep, "scan.keep_file") != keep or "/" in keep:
+            errs.append("scan.keep_file 은 디렉터리 없는 파일 이름이어야 합니다")
     typed(sc, "index_files", list, "scan")
 
     # docs.types
@@ -131,21 +145,41 @@ def validate(m: dict) -> None:
         types = {}
     if "project_context" not in types:
         errs.append("docs.types.project_context 필수 (포인터 파일의 목적지)")
-    typed(m["docs"], "section_heading_depth", int, "docs")
-    typed(m["docs"], "pointer_template", str, "docs")
+    depth = m["docs"].get("section_heading_depth")
+    if type(depth) is not int or not 1 <= depth <= 6:
+        errs.append("docs.section_heading_depth 는 1~6 사이 정수")
+    path_key(m["docs"].get("pointer_template"), "docs.pointer_template")
+    paths = {}
     for key, spec in types.items():
         p = f"docs.types.{key}"
+        if not isinstance(key, str) or not key.strip():
+            errs.append(f"{p} 의 문서 키는 비어 있지 않은 문자열이어야 합니다")
         if not isinstance(spec, dict):
-            errs.append(f"{p} 는 매핑"); continue
+            errs.append(f"{p} 는 매핑")
+            continue
+        if key == "project_context" and spec.get("requirement") != "required":
+            errs.append(f"{p}.requirement 는 포인터 대상이므로 required 로 지정하세요")
         for f in ("title", "path", "format", "template", "requirement"):
             need(spec, f, p)
             typed(spec, f, str, p)
-        typed(spec, "sections", list, p)
-        typed(spec, "must_contain", list, p)
-        typed(spec, "must_have", list, p)
+        typed(spec, "purpose", str, p)
+        typed(spec, "context_note", str, p)
+        path_key(spec.get("template"), f"{p}.template")
+        rel = path_key(spec.get("path"), f"{p}.path")
+        if rel:
+            if rel in paths:
+                errs.append(f"{p}.path 와 {paths[rel]}.path 에 같은 경로 {rel} 중복")
+            paths[rel] = p
+            if "{" in rel and (spec.get("requirement") != "optional" or key == "project_context"):
+                errs.append(f"{p}.path 에 단일 파일 경로를 지정하세요")
+        for field in ("sections", "must_contain", "must_have"):
+            values = spec.get(field, [])
+            if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+                errs.append(f"{p}.{field} 는 문자열 목록")
         if spec.get("format") == "openapi":
             for f in ("openapi_version", "must_have"):
                 need(spec, f, p)
+            typed(spec, "openapi_version", str, p)
         if spec.get("requirement") not in _REQUIREMENT:
             errs.append(f"{p}.requirement 는 {sorted(_REQUIREMENT)} 중 하나")
         _validate_when(spec, schema, p, errs)
@@ -154,38 +188,59 @@ def validate(m: dict) -> None:
 
     # structure
     st = m["structure"]
-    layers = st.get("layers") or []
+    layers = st.get("layers")
+    if not isinstance(layers, list) or not all(isinstance(l, dict) and isinstance(l.get("id"), str) for l in layers):
+        layers = []
     ids = [l.get("id") for l in layers]
     if not ids or len(set(ids)) != len(ids):
         errs.append("structure.layers 는 고유한 id 를 가진 목록")
     for l in layers:
-        for f in ("id", "name", "dir", "role"):
+        for f in ("id", "name", "role"):
             need(l, f, f"structure.layers[{l.get('id')}]")
-    presets = st.get("presets") or {}
+        if not isinstance(l.get("role"), list) or not all(isinstance(v, str) for v in l["role"]):
+            errs.append(f"structure.layers[{l.get('id')}].role 는 문자열 목록")
+    presets = st.get("presets")
+    if not isinstance(presets, dict):
+        presets = {}
     if "generic" not in presets:
         errs.append("structure.presets.generic 필수")
+    preset_schema = schema.get("layout_preset")
+    if isinstance(preset_schema, dict):
+        default = preset_schema.get("default", "generic")
+        if not isinstance(default, str) or default not in presets:
+            errs.append(f"project_profile.schema.layout_preset.default 에 등록된 프리셋을 지정하세요: {default!r}")
     for name, p in presets.items():
-        if set((p.get("layer_dirs") or {}).keys()) != set(ids):
+        if not isinstance(p, dict) or not isinstance(p.get("layer_dirs"), dict):
+            errs.append(f"structure.presets.{name}.layer_dirs 는 매핑")
+            continue
+        if set(p["layer_dirs"]) != set(ids):
             errs.append(f"structure.presets.{name}.layer_dirs 키가 layers id {ids} 와 다름")
-        elif any(not isinstance(v, str) for v in p["layer_dirs"].values()):
-            errs.append(f"structure.presets.{name}.layer_dirs 값은 문자열")
+        seen = set()
+        for lid, raw in p["layer_dirs"].items():
+            key = f"structure.presets.{name}.layer_dirs.{lid}"
+            rel = path_key(raw, key)
+            if rel and (rel in seen or re.search(r"[{}]", rel.replace("{Name}", "").replace("{package}", ""))):
+                errs.append(f"{key} 경로 중복 또는 잘못된 치환 변수: {rel}")
+            seen.add(rel)
         if not isinstance(p.get("import_roots"), list):
             errs.append(f"structure.presets.{name}.import_roots 는 목록")
         for f in ("aliases",):
             typed(p, f, dict, f"structure.presets.{name}")
         for f in ("entry_dirs", "languages", "default_for", "discouraged_for"):
             typed(p, f, list, f"structure.presets.{name}")
-    rules = (st.get("dependency_rules") or {}).get("allowed")
+    rules = st["dependency_rules"].get("allowed") if isinstance(st.get("dependency_rules"), dict) else None
     if not isinstance(rules, list):
         errs.append("structure.dependency_rules.allowed 는 목록")
     else:
         for r in rules:
-            if r.get("from") not in ids or any(t not in ids for t in r.get("to", [])):
+            if (not isinstance(r, dict) or r.get("from") not in ids or not isinstance(r.get("to", []), list)
+                    or any(t not in ids for t in r.get("to", []))):
                 errs.append(f"structure.dependency_rules.allowed 에 알 수 없는 계층 id: {r}")
     if not isinstance(st.get("top_level"), dict):
         errs.append("structure.top_level 는 매핑")
     else:
         for k, v in st["top_level"].items():
+            path_key(k, f"structure.top_level[{k}]")
             if not isinstance(v, dict) or v.get("requirement") not in _REQUIREMENT:
                 errs.append(f"structure.top_level[{k}] 는 {{requirement: ...}} 매핑")
 
@@ -193,19 +248,19 @@ def validate(m: dict) -> None:
     c = m["compliance"]
     for f in ("marker", "code_detection", "adopt_plan", "input_error_id", "pointer_max_lines", "states", "checks"):
         need(c, f, "compliance")
-    if not (c.get("marker") or {}).get("path"):
-        errs.append("compliance.marker.path 누락")
+    path_key(c["marker"].get("path") if isinstance(c.get("marker"), dict) else None, "compliance.marker.path")
+    path_key(c.get("adopt_plan"), "compliance.adopt_plan")
     typed(c, "pointer_max_lines", int, "compliance")
     for f in ("adopt_plan", "input_error_id", "override_log"):
         typed(c, f, str, "compliance")
     need(c, "override_log", "compliance")
-    cd = c.get("code_detection") or {}
+    cd = c["code_detection"] if isinstance(c.get("code_detection"), dict) else {}
     for f in ("source_dirs", "exclude_dirs", "min_source_files"):
         need(cd, f, "compliance.code_detection")
     typed(cd, "source_dirs", list, "compliance.code_detection")
     typed(cd, "exclude_dirs", list, "compliance.code_detection")
     typed(cd, "min_source_files", int, "compliance.code_detection")
-    states = c.get("states") or {}
+    states = c["states"] if isinstance(c.get("states"), dict) else {}
     for s in _STATES:
         if not isinstance(states.get(s), dict) or not isinstance(states[s].get("next"), str):
             errs.append(f"compliance.states.{s}.next 는 문자열 필수")
@@ -215,6 +270,12 @@ def validate(m: dict) -> None:
     for name, ad in (m.get("adapters") or {}).items():
         if not isinstance(ad, dict) or "pointer_file" not in ad:
             errs.append(f"adapters.{name}.pointer_file 누락")
+        elif ad["pointer_file"] is not None:
+            path_key(ad["pointer_file"], f"adapters.{name}.pointer_file")
 
     if errs:
-        raise ManifestInvalid("manifest 검증 실패:\n  - " + "\n  - ".join(errs))
+        details = []
+        for error in errs:
+            source = (sources or {}).get(error.partition(".")[0])
+            details.append(f"{source} — {error}" if source else error)
+        raise ManifestInvalid("manifest 검증 실패:\n  - " + "\n  - ".join(details))

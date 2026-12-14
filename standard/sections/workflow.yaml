@@ -1,0 +1,29 @@
+# -----------------------------------------------------------------------------
+# 4. 개발 워크플로우 (Development Workflow + 문서 표준 §6/§8 통합)
+#    문서 표준 §8 의 13단계와 구조 표준 §6 의 7단계를 하나로 합친 것.
+# -----------------------------------------------------------------------------
+task_start:                         # 어댑터가 AI 에게 강제하는 시작 절차
+  - read: [readme, project_context, requirements, architecture]
+  - read_related: [adr]
+  - analyze: 현재 Task / Issue
+  - run: autodocs audit                # 준수 상태 판정 (new / partial / compliant)
+  - decide: 영향 범위 (문서 + 계층)
+task_body:                          # 조건 → 행동. 조건 판단은 AI, 행동 결과 검증은 엔진(check)
+  - { when: proposal_needed,        then: "proposal 생성 또는 갱신" }
+  - { when: architecture_changed,   then: "architecture 갱신 (Mermaid 포함)" }
+  - { when: api_changed,            then: "api 갱신" }
+  - { when: database_changed,       then: "database 갱신 (Mermaid ERD 포함)" }
+  - { when: significant_decision,   then: "adr 생성" }
+  - { when: always,                 then: "구현 — change_resolution_order 순으로 낮은 계층 우선" }
+  - { when: always,                 then: "테스트" }
+  - { when: always,                 then: "영향 받은 문서만 갱신" }
+task_end:
+  - run: autodocs check                # 코드-문서 정합성 검증
+  - pull_request
+  - merge → changelog 갱신
+  - release? → release_note 생성 → project_context 갱신
+definition_of_done:                  # [D-10] 초안
+  - 테스트 통과
+  - autodocs check 통과
+  - 영향 받은 문서 갱신 완료
+  - PR 템플릿 항목 작성
