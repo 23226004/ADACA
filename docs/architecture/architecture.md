@@ -102,10 +102,17 @@ sequenceDiagram
 | [docs](../../standard/sections/docs.yaml) | `types`의 경로·조건·제목·템플릿·색인 설명 | 문서 생성, 상대 링크, C01·C02·C06~C08·C10, C11의 컨텍스트 경로 |
 | [structure](../../standard/sections/structure.yaml) | `presets.*.layer_dirs`, 계층 책임과 의존성, 별도 디렉터리와 비문서 파일 | 계층 생성, 도입 계획, C03~C05 |
 | [compliance](../../standard/sections/compliance.yaml) | 마커, 도입 계획 경로, 상태, 검사 선언 | 프로필 선택, 검사 연결과 결과 판정 |
-| [workflow](../../standard/sections/workflow.yaml) | 작업 순서와 완료 기준 | 어댑터의 작업 안내 |
+| [workflow](../../standard/sections/workflow.yaml) | 단계, 동작 ID, 조건별 가이드와 완료 기준 | [가이드 색인](../../src/autodocs/platform/guides.py), [단계 조회](../../src/autodocs/features/workflow.py), 두 도구의 스킬 |
 | [adapters](../../standard/sections/adapters.yaml) | 도구별 포인터 경로와 제공 기능 | 포인터 생성, C11, 플러그인 계약 검사 |
 
 `schema_version`이 없는 기존 단일 파일도 같은 여덟 키와 템플릿 루트 `_dir`로 읽는다. 원본 경로는 진단용으로 따로 보관한다. 문서와 `top_level`의 경로·필수 여부가 같거나 `layers[].dir`가 generic 프리셋의 해당 경로와 같으면 이전 중복을 합친다. 충돌은 양쪽 선언을 표시해 거부한다. 형식 2에서는 중복을 허용하지 않는다.
+
+### 단계별 근거와 배포판 검증
+
+1. `workflow` 명령은 대상 프로젝트가 채택한 표준을 선택한다. PLAN의 읽을 문서는 해당 버전의 `docs.types`에서 찾는다. 동작 ID는 허용 목록으로 확인하고 안내에만 쓴다.
+2. [단계별 가이드](../guides/applying-engineering-principles.md)의 조건·질문·근거에 [지도](../guides/software-engineering-principles-map.md)의 갈래와 [목록](../guides/software-engineering-principles-catalog.md)의 정의를 연결한다. `retry`를 고르면 `review.retry.design`이 `map.soc`와 `map.retry`를 거쳐 `principle.soc`와 `principle.idempotency`를 가리킨다. 업무 증거 판정은 담당자가 맡는다.
+3. 소스와 플러그인은 `docs/guides/`, 휠은 `autodocs/guides/`, 이전 표준은 자체 `guides/`에서 읽는다. [휠 빌드](../../hatch_build.py)는 한·영 ID와 연결을 확인한 뒤 언어별 `ID → 파일#앵커` 색인을 생성한다. 실행 시 색인과 실제 항목을 대조한다. 잘못된 고정 지문은 버전 선택에서 차단한다. 버전 선택에 성공했어도 가이드가 없으면 해당 검토는 미확인이다.
+4. [파생판 준비](../../tools/prepare_edition.py)는 원본 식별자와 지문을 기록하고 전용 UI 가이드 및 그 참조를 제외한다. 소프트웨어 DESIGN은 유지한다. [배포 검증](../../tools/verify_release.py)은 배포판마다 선언·스킬·명령·훅·설치 자료를 대조한다. `--upstream`은 공통 파일 해시와 허용된 변경을, `--wheel`은 휠 내부 파일과 색인을 비교한다. 다른 저장소는 실행 시 필요하지 않다.
 
 ### 버전 선택과 검증
 

@@ -5,20 +5,22 @@
                                                --override 는 .standard/overrides.log 에 기록되며 AUTODOCS_STRICT=1 이면 금지
   autodocs init   --name X --kind web --language python [--api] [--db] [--preset generic] [--no-adapters]
   autodocs adopt  (init 과 동일 인자)            기존 프로젝트: 마커·문서 생성 + 계층 배치 계획서
+  autodocs workflow --tool codex|claude        단계별 원칙, 점검 질문과 근거 조회
 
 exit code: 0 통과 · 1 위반 있음 · 2 엔진/사용 오류 (잘못된 입력, 표준 없음, 예외)
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from autodocs.features import adopt, audit, init, layout, profile as profile_mod, project, report
+from autodocs.features import adopt, audit, init, layout, profile as profile_mod, project, report, workflow
 from autodocs.foundation import AutodocsError, safe_path
-from autodocs.platform import standard
+from autodocs.platform import guides, standard
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,7 +65,22 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--preset", default=None, dest="layout_preset", help="기본: 언어별 default_for (Python=python-package)")
         s.add_argument("--no-adapters", action="store_true", help="CLAUDE.md 등 포인터 파일을 만들지 않음")
         s.set_defaults(func=fn)
+    s = sub.add_parser("workflow", help="단계별 원칙과 인계 근거 조회 (읽기 전용)")
+    s.add_argument("--tool", required=True, choices=("codex", "claude"))
+    s.add_argument("--lang", default="ko", choices=guides.LANGUAGES)
+    s.add_argument("--context", help="작업자가 선택한 검토 조건")
+    s.add_argument("--stage", choices=guides.STAGES)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=_cmd_workflow)
     return p
+
+
+def _cmd_workflow(args, target: project.Project) -> int:
+    if target.marker_error:
+        raise AutodocsError(target.marker_error)
+    view = workflow.describe(target.manifest, args.tool, args.lang, args.context, args.stage)
+    print(json.dumps(view, indent=2, ensure_ascii=False) if args.json else workflow.text(view))
+    return 0
 
 
 def _cmd_audit(args, target: project.Project) -> int:

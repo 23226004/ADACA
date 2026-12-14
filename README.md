@@ -1,9 +1,34 @@
-# autodocs
+# ADACA
+
+**Align, Design, Act, Check, Analyze**
 
 ## 프로젝트 목적
 
-AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
+`autodocs`는 AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
 [`standard/manifest.yaml`](standard/manifest.yaml)과 여기서 참조하는 [다섯 영역](standard/sections/)을 단일 원천으로 두고, 신규 프로젝트는 표준대로 생성하고(`init`), 기존 프로젝트는 표준으로 옮기는 계획을 만들며(`adopt`), 작업 전후에 준수 여부를 판정한다(`audit` / `check`).
+
+## 공통 작업 프로세스 / Common Engineering Workflow
+
+| ADACA | 단계 / Stage | 한국어 | English |
+|---|---|---|---|
+| **A** · Align | PLAN | 해결할 문제와 작업 범위, 수용 기준을 정한다. | Agree on the problem, scope, and acceptance criteria. |
+| **D** · Design | DESIGN | 작업에 맞는 원칙을 골라 책임, 동작, 검증 방법을 정한다. | Choose the applicable principles and define responsibilities, behavior, and how to verify the design. |
+| **A** · Act | DO | 설계를 구현하고 영향을 받는 문서를 갱신한다. | Implement the design and update affected documentation. |
+| **C** · Check | CHECK | 실제 결과를 수용 기준과 대조하고 근거를 남긴다. | Compare observed results with the acceptance criteria and record the evidence. |
+| **A** · Analyze | ANALYSIS | 결과의 원인과 영향을 살펴보고 완료할지 어느 단계로 돌아갈지 정한다. | Review causes and impact, then decide whether to close the work or revisit a stage. |
+
+단계별 완료 기준과 점검표 / Stage criteria and checklists · [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md)
+
+역할 대신 작업 조건을 고른다. 주문 취소를 재시도할 때 DESIGN에서는 관심사의 분리와 멱등성을 검토한다. CHECK에서는 요청 순서, 최종 주문 상태, 결제 원장의 환불 횟수를 확인한다. CLI 검사만 통과했다면 환불은 **미확인**이다.
+
+Choose conditions by task. For cancellation retries, review separation of concerns and idempotency in DESIGN. In CHECK, inspect the request trace, final order state and refund count in the payment ledger. A passing CLI check alone leaves the refund **unverified**.
+
+```bash
+autodocs workflow --tool codex --lang ko --stage DESIGN
+autodocs workflow --tool claude --lang en --context retry --stage CHECK --json
+```
+
+`--context`를 생략하면 해당 단계의 적용 조건과 점검 질문을 조회한다. `--stage`를 생략하면 다섯 단계를 모두 보여 준다. `--tool`은 해당 어댑터의 안내를 선택한다. 조회 중 모델이나 셸 동작을 실행하지 않는다. `--json`의 `references`는 선택한 버전의 `guide_root` 기준이다.
 
 ## 주요 기능
 
@@ -66,6 +91,19 @@ sh install.sh --dev ~/projects/autodocs         # 로컬 체크아웃을 marketp
 그 뒤 `/std-init`(신규), `/std-adopt`(기존), `/std-audit`, `/std-check` 를 쓴다. 작업 절차는 `standard-workflow` 스킬이 안내한다.
 `docs/**/*.md` 를 쓰면 PostToolUse 훅이 그 문서의 형식 문제만 조언하고(차단 없음), 턴이 끝날 때 Stop 훅이 error 가 남아 있으면 세션당 한 번 알린다.
 
+### Codex에서 사용
+
+ADACA 프로젝트에서는 새 채팅을 열고 평소처럼 요청하면 프로젝트 컨텍스트를 통해 ADACA 작업 방식이 적용된다. [ADACA 기본 작업 방식](docs/context/project-context.md#adaca-기본-작업-방식)
+
+다른 프로젝트에서 사용할 때는 ADACA 체크아웃 루트에서 사용자 스킬 폴더에 연결한다. 이 스킬은 ADACA의 원칙과 점검 기준을 읽고, 채팅에서 연 프로젝트를 기준으로 작업한다. [스킬 원본](adapters/codex/adaca-workflow/SKILL.md) · [Codex 스킬 검색 경로](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-workflow"
+```
+
+새 채팅에서 `$adaca-workflow`를 선택하고 작업과 범위를 지정한다. 예를 들어 `$adaca-workflow 모바일 지도에서 선택한 위치 상세 화면을 검토해 주세요. PLAN과 DESIGN만 작성해 주세요.`로 시작할 수 있다.
+
 ### CLI 로 (플러그인 없이, CI 등)
 
 ```bash
@@ -75,6 +113,25 @@ sh ~/projects/autodocs/bin/py.sh ~/projects/autodocs/bin/autodocs --root . audit
 pip install -e ".[dev]" && autodocs --root /path/to/project audit    # 개발 설치
 autodocs --root /path/to/project init --name my-app --kind web --language python --api --db
 pytest
+```
+
+이 저장소의 로컬 개발 환경은 `uv sync --locked --extra dev`로 준비할 수 있다. 준비한 뒤에는 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`를 사용할 수 있다.
+
+### 배포 파일 검증
+
+체크아웃 루트에서 실행한다. 휠은 엔진·표준·한영 가이드와 색인을 제공한다. Claude Code 플러그인과 Codex 스킬은 위 설치 절차를 사용한다. Gemini는 포인터만 지원한다.
+
+```bash
+python -m tools.verify_release .
+uv build --wheel
+python -m tools.verify_release . --wheel dist/autodocs-0.1.0-py3-none-any.whl
+```
+
+파생판은 검증한 원본 체크아웃에서 별도 디렉터리에 만든다. `<edition>`에는 파생판 마켓플레이스 이름을 쓴다. 원본과 파생판의 기존 파일은 보존한다. 설치 자료가 가리키는 저장소와 실제 배포 대상을 게시 전에 확인한다.
+
+```bash
+python -m tools.prepare_edition ../downstream ../candidate --edition <edition>
+python -m tools.verify_release ../candidate --upstream .
 ```
 
 ### 프로젝트가 채택한 표준으로 검사하기
@@ -97,6 +154,8 @@ autodocs --standard /path/to/original/standard --root /path/to/project check --j
 | 문서와 구조 | [docs](standard/sections/docs.yaml) · [structure](standard/sections/structure.yaml) | 문서별 경로·조건·제목과 프리셋별 계층 디렉터리 |
 | 검사와 작업 절차 | [compliance](standard/sections/compliance.yaml) · [workflow](standard/sections/workflow.yaml) | 상태·검사 기준과 작업 순서 |
 | 도구 연결 | [adapters](standard/sections/adapters.yaml) | 도구별 포인터와 제공 기능 |
+| 공통 작업 프로세스 초안 | [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md) | 다섯 단계의 판단 기준, 점검표, 문서 저장 규칙 |
+| UI·UX 디자인 원칙 | [한국어](docs/guides/ui-ux-design-principles.md) · [English](docs/guides/ui-ux-design-principles.en.md) | 디자인 원칙 지도와 단계별 점검 기준 |
 | 표준 결정 목록 | `standard/DECISIONS.md` | 확정/미확정 결정 항목 |
 | 문서 템플릿 | `standard/templates/` | init 이 생성하는 문서의 원본 |
 | Claude 플러그인 | `.claude-plugin/`, `commands/`, `skills/`, `hooks/`, `bin/` | 엔진 위의 얇은 어댑터. 규칙 본문 없음 |
@@ -108,3 +167,17 @@ autodocs --standard /path/to/original/standard --root /path/to/project check --j
 | 변경 이력 | `CHANGELOG.md` | 버전별 변경 |
 
 이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.1.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
+
+## 영감을 받은 곳 / Inspiration
+
+ADACA는 여러 프로젝트에서 반복해서 마주친 두 가지 질문에서 출발했다. **이번 변경에는 어떤 원칙을 적용할까? 의도대로 동작하는지 어떻게 확인할까?**
+
+ADACA grew out of two questions that kept coming up across projects. **Which principles apply to this change? How can we verify that it works as intended?**
+
+| 참고 자료 / Source | ADACA에 반영한 점 | How it shaped ADACA |
+|---|---|---|
+| [bkit for Claude Code](https://github.com/ww-w-ai/bkit-claude-code) · [참조 노트](ref/bkit-reference-notes.md) | 세션을 시작할 때 프로젝트 상태와 다음 행동을 안내하고, 훅 설정이 실제로 동작하는지 테스트한다. | At session start, the plugin reports project status and suggests a next step. Tests verify hook behavior. |
+| AI Harness Engineering · [문서 표준](ref/AI_Harness_Engineering_Documentation_Standard.md) · [구조 표준](ref/AI_Harness_Engineering_Project_Structure_Standard.md) | 프로젝트의 계층과 문서 규칙을 하나의 매니페스트에 정의하고, 코드 변경의 영향을 받는 문서를 함께 갱신한다. | One manifest defines project layers and documentation rules. Teams update affected documents alongside the code. |
+| 바이브코딩 용어집 · [단계별 점검표](https://github.com/23226004/ADACA/blob/7a805eaaf66f378405ee95311a020875dd5ffd12/docs/guides/engineering-workflow.md) | DESIGN에서 코드 스멜을 미리 찾고, CHECK에서 반복해 발견한 문제는 ANALYSIS에서 다음 작업의 점검 기준으로 남긴다. | The glossary inspired checks for code smells during DESIGN. In ANALYSIS, recurring CHECK findings become checks for future work. |
+| IEEE SWEBOK · CS2023 · [원칙 목록과 출처](https://github.com/23226004/ADACA/blob/7a805eaaf66f378405ee95311a020875dd5ffd12/docs/guides/software-engineering-principles-catalog.md) | 두 자료로 원칙의 수집 범위를 정하고, 관심사의 분리 같은 공통 원칙을 모듈 경계와 구현 사례에 연결했다. | These references shaped the scope of the catalog. The map connects principles such as separation of concerns to module boundaries and implementation examples. |
+| UI·UX 사례와 실험 · [디자인 가이드](https://github.com/23226004/ADACA/blob/7a805eaaf66f378405ee95311a020875dd5ffd12/docs/guides/ui-ux-design-principles.md) | 같은 콘텐츠로 시안을 비교하고, 긴 문구나 느린 로딩에서도 사용자가 과업을 끝낼 수 있는지 확인한다. | Teams compare designs with the same content and check whether users can complete the task with long text or slow loading. |

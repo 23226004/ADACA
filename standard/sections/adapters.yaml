@@ -3,6 +3,11 @@
 # -----------------------------------------------------------------------------
 claude:
   kind: claude-code-plugin
+  status: available
+  plugin: autodocs
+  marketplace: adaca
+  repository: 23226004/ADACA
+  workflow: workflow.completion
   pointer_file: CLAUDE.md
   plugin_root: "."                   # 저장소 루트가 플러그인 루트 (.claude-plugin/, commands/, skills/, hooks/, bin/)
   provides:
@@ -11,8 +16,11 @@ claude:
     - hooks: [session-start, post-write-docs, stop-check]   # SessionStart 주입 · docs/*.md 조언 · Stop 1회 알림
 codex:
   kind: agents-md+skill
+  workflow: workflow.completion
   pointer_file: AGENTS.md
-  status: planned
+  status: available
+  provides:
+    - skills: [adaca-workflow]
 gemini:
   kind: gemini-extension
   pointer_file: GEMINI.md

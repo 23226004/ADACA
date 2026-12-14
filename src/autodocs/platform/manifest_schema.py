@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 from autodocs.foundation import ManifestInvalid, PathEscape, Severity, norm_rel
+from autodocs.platform.guides import validate_workflow
 
 _SEVERITY = tuple(level.value for level in Severity)
 _REQUIREMENT = ("required", "conditional", "optional")
@@ -274,6 +275,11 @@ def validate(m: dict, *, sources: dict[str, str] | None = None) -> None:
         if not isinstance(states.get(s), dict) or not isinstance(states[s].get("next"), str):
             errs.append(f"compliance.states.{s}.next 는 문자열 필수")
     _validate_checks(c.get("checks"), types, errs)
+
+    try:
+        validate_workflow(m["workflow"], types)
+    except (ManifestInvalid, PathEscape) as exc:
+        errs.append(f"workflow.stages — {exc}")
 
     # adapters
     for name, ad in (m.get("adapters") or {}).items():
