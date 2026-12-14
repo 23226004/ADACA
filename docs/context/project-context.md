@@ -46,7 +46,8 @@
 
 | 용어 | 정의 |
 |---|---|
-| manifest | `standard/manifest.yaml`. 표준의 기계 판독용 단일 원천 |
+| manifest | [진입점](../../standard/manifest.yaml)이 [다섯 영역](../../standard/sections/)을 연결한다. 엔진은 기존 단일 파일도 같은 구조로 읽는다. |
+| ProjectLayout | 표준과 프로필에서 결정한 문서·계층·포인터·마커 경로. 생성과 검사가 같은 계산 규칙을 사용한다. |
 | 마커 | `.standard/project.yaml`. 프로젝트 프로필 + pin 된 표준 버전. 있으면 표준 적용 프로젝트 |
 | 상태 | new(마커·코드 없음) / legacy(마커 없음, 코드 있음) / partial(마커 있음, 위반) / compliant |
 | check | manifest `compliance.checks` 의 한 항목 (C01~C11). Snapshot 을 받아 Finding 목록을 돌려주는 순수 함수 |

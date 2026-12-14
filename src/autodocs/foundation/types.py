@@ -92,6 +92,20 @@ class Profile:
 
 
 @dataclass(frozen=True)
+class ProjectLayout:
+    """표준과 프로젝트 선택값으로 확정한 프로젝트 루트 기준 경로."""
+
+    doc_paths: dict[str, str]
+    required_keys: tuple[str, ...]
+    optional_dirs: dict[str, str]
+    required_dirs: tuple[str, ...]
+    required_files: tuple[str, ...]
+    layer_dirs: dict[str, str]
+    pointers: dict[str, str]
+    marker: str
+
+
+@dataclass(frozen=True)
 class Context:
     """한 번의 명령 실행에 필요한 모든 입력. check 함수의 유일한 인자."""
 
@@ -99,6 +113,7 @@ class Context:
     snapshot: Snapshot
     profile: Profile | None
     check: dict | None = None      # 실행 중인 check 의 manifest 항목 (applies_to 등)
+    layout: ProjectLayout | None = None
 
 
 @dataclass(frozen=True)

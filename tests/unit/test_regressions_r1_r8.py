@@ -1,6 +1,7 @@
 """PROP-001 재검증에서 나온 회귀 R1~R8."""
 import copy
 import os
+import shutil
 
 import pytest
 
@@ -72,9 +73,8 @@ def test_read_through_outside_symlink_is_rejected(manifest, tmp_path):
 
 # R4 — standard 안의 심링크 템플릿: 목적지가 standard 안이면 허용, 밖이면 거부
 def test_template_symlink_policy(manifest, tmp_path):
-    std = tmp_path / "std"; (std / "templates").mkdir(parents=True)
-    (std / "manifest.yaml").write_text((standard.locate(None) / "manifest.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-    (std / "templates/real.md").write_text("# $project_name\n", encoding="utf-8")
+    std = shutil.copytree(manifest["_dir"], tmp_path / "std")
+    (std / "templates/README.md").rename(std / "templates/real.md")
     (std / "templates/README.md").symlink_to("real.md")
     m = standard.load_manifest(std)
     assert standard.template_path(m, "templates/README.md").read_text(encoding="utf-8").startswith("#")
@@ -83,15 +83,20 @@ def test_template_symlink_policy(manifest, tmp_path):
         standard.template_path(m, "templates/evil.md")
 
 
-# R5 — 셸 변수는 잔존 변수 경고에서 제외
-def test_leftover_warning_ignores_shell_vars(manifest, tmp_path):
-    std = tmp_path / "std"; (std / "templates").mkdir(parents=True)
-    (std / "manifest.yaml").write_text((standard.locate(None) / "manifest.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-    (std / "templates/README.md").write_text("# $project_name\nexport PATH=$HOME/bin:$PATH\n$unknown_var\n", encoding="utf-8")
+# R5 — 미치환 변수는 쓰기 전에 거부하되 셸 변수는 유지한다.
+def test_leftover_error_ignores_shell_vars(manifest, tmp_path):
+    std = shutil.copytree(manifest["_dir"], tmp_path / "std")
+    tpl = std / "templates/README.md"
+    text = tpl.read_text(encoding="utf-8") + "export PATH=$HOME/bin:$PATH\n"
+    tpl.write_text(text + "$unknown_var\n", encoding="utf-8")
     m = standard.load_manifest(std)
     proj = tmp_path / "p"; proj.mkdir()
-    res = init.run(m, proj, _prof(m))
-    assert any("unknown_var" in w for w in res.warnings) and not any("HOME" in w for w in res.warnings)
+    with pytest.raises(ManifestInvalid, match="unknown_var") as error:
+        init.run(m, proj, _prof(m))
+    assert "HOME" not in str(error.value) and not list(proj.iterdir())
+    tpl.write_text(text, encoding="utf-8")
+    init.run(m, proj, _prof(m))
+    assert "$HOME/bin:$PATH" in (proj / "README.md").read_text(encoding="utf-8")
 
 
 # R6 — override 는 흔적을 남기고, AUTODOCS_STRICT 에서는 금지

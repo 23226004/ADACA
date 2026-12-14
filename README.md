@@ -3,7 +3,7 @@
 ## 프로젝트 목적
 
 AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
-사람이 만든 표준(`standard/manifest.yaml`)을 단일 원천으로 두고, 신규 프로젝트는 표준대로 생성하고(`init`), 기존 프로젝트는 표준으로 옮기는 계획을 만들며(`adopt`), 작업 전후에 준수 여부를 판정한다(`audit` / `check`).
+[`standard/manifest.yaml`](standard/manifest.yaml)과 여기서 참조하는 [다섯 영역](standard/sections/)을 단일 원천으로 두고, 신규 프로젝트는 표준대로 생성하고(`init`), 기존 프로젝트는 표준으로 옮기는 계획을 만들며(`adopt`), 작업 전후에 준수 여부를 판정한다(`audit` / `check`).
 
 ## 주요 기능
 
@@ -81,7 +81,10 @@ pytest
 
 | 문서 | 경로 | 용도 |
 |---|---|---|
-| **표준 (SSOT)** | `standard/manifest.yaml` | 문서 종류·구조·계층·검사 규칙 선언 |
+| **표준 진입점** | [manifest.yaml](standard/manifest.yaml) | 표준 버전, 프로필, 스캔 정책, 영역별 파일 경로 |
+| 문서와 구조 | [docs](standard/sections/docs.yaml) · [structure](standard/sections/structure.yaml) | 문서별 경로·조건·제목과 프리셋별 계층 디렉터리 |
+| 검사와 작업 절차 | [compliance](standard/sections/compliance.yaml) · [workflow](standard/sections/workflow.yaml) | 상태·검사 기준과 작업 순서 |
+| 도구 연결 | [adapters](standard/sections/adapters.yaml) | 도구별 포인터와 제공 기능 |
 | 표준 결정 목록 | `standard/DECISIONS.md` | 확정/미확정 결정 항목 |
 | 문서 템플릿 | `standard/templates/` | init 이 생성하는 문서의 원본 |
 | Claude 플러그인 | `.claude-plugin/`, `commands/`, `skills/`, `hooks/`, `bin/` | 엔진 위의 얇은 어댑터. 규칙 본문 없음 |

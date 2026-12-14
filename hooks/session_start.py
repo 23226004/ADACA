@@ -12,12 +12,14 @@ _CMD = {"new": "/std-init", "legacy": "/std-adopt", "partial": "/std-audit", "co
 def main() -> None:
     payload = read_payload()
     root = find_root(payload)
-    _, report = run_audit(root)
+    manifest, report = run_audit(root)
+    from autodocs.foundation import norm_rel
+    context_path = norm_rel(manifest["docs"]["types"]["project_context"]["path"])
     text = summarize(report)
     cmd = _CMD.get(report.state.value)
     if cmd:
         text += f"\n권장: {cmd} 를 실행하거나 사용자에게 제안하세요."
-    text += "\n작업 절차는 standard-workflow 스킬을 따르세요. 규칙의 원천은 docs/context/project-context.md 와 플러그인의 standard/manifest.yaml 입니다."
+    text += f"\n{context_path} 문서를 먼저 읽고 standard-workflow 스킬을 따르세요. 표준 진입점은 플러그인의 standard/manifest.yaml입니다."
     emit(text=text)
 
 

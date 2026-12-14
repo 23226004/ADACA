@@ -15,10 +15,10 @@ allowed-tools: Bash(sh *), Bash(python3 *), Bash(python *), Read, Glob, AskUserQ
 sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root "$PWD" adopt --name <name> --kind <kind> --language <language> [--api] [--db] $ARGUMENTS
 ```
 
-3. 종료 2이면 오류를 보여주고 멈춘다. 성공하면 생성된 `docs/proposals/PROP-000-adopt-standard.md` 를 연다. "미분류 소스 파일" 표가 계층 배치 대상이다.
+3. 종료 2이면 오류를 보여주고 멈춘다. 성공하면 명령이 출력한 도입 계획서 경로를 연다. "미분류 소스 파일" 표가 계층 배치 대상이다.
 
 ## 2단계 — 계획서 채우기 (코드 이동은 아직 하지 않는다)
 
-4. 표의 각 파일에 대해 목적지 계층과 이유를 제안한다. 판단 원칙은 `${CLAUDE_PLUGIN_ROOT}/standard/manifest.yaml` 의 `structure.layers[].role` 과 `change_resolution_order`: 가능하면 L2(features), 외부 시스템 접근은 L1(platform), 프로젝트 고유 설정은 L3(customization), 공통 기반만 L0(foundation).
+4. 표의 각 파일에 대해 목적지 계층과 이유를 제안한다. `${CLAUDE_PLUGIN_ROOT}/standard/manifest.yaml`의 `sections.structure`가 가리키는 파일에서 `layers[].role`과 `change_resolution_order`를 확인한다. 경로는 진입점 디렉터리를 기준으로 읽는다.
 5. 제안을 표에 채워 넣고 사용자에게 검토를 요청한다. **파일 이동·import 수정은 사용자가 계획서를 승인한 뒤 별도 작업으로** 한다.
 6. 이동을 실행할 때는 계층 하나씩 옮기고 매번 `check` 를 돌려 C05(의존성 방향) 위반을 확인한다.
