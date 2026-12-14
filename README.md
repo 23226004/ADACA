@@ -93,3 +93,17 @@ pytest
 | 변경 이력 | `CHANGELOG.md` | 버전별 변경 |
 
 이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.1.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
+
+## 영감을 받은 곳 / Inspiration
+
+ADACA는 여러 프로젝트에서 반복해서 마주친 두 가지 질문에서 출발했다. **이번 변경에는 어떤 원칙을 적용할까? 의도대로 동작하는지 어떻게 확인할까?**
+
+ADACA grew out of two questions that kept coming up across projects. **Which principles apply to this change? How can we verify that it works as intended?**
+
+| 참고 자료 / Source | ADACA에 반영한 점 | How it shaped ADACA |
+|---|---|---|
+| [bkit for Claude Code](https://github.com/ww-w-ai/bkit-claude-code) · [참조 노트](ref/bkit-reference-notes.md) | 세션을 시작할 때 프로젝트 상태와 다음 행동을 안내하고, 훅 설정이 실제로 동작하는지 테스트한다. | At session start, the plugin reports project status and suggests a next step. Tests verify hook behavior. |
+| AI Harness Engineering · [문서 표준](ref/AI_Harness_Engineering_Documentation_Standard.md) · [구조 표준](ref/AI_Harness_Engineering_Project_Structure_Standard.md) | 프로젝트의 계층과 문서 규칙을 하나의 매니페스트에 정의하고, 코드 변경의 영향을 받는 문서를 함께 갱신한다. | One manifest defines project layers and documentation rules. Teams update affected documents alongside the code. |
+| 바이브코딩 용어집 · [단계별 점검표](https://github.com/23226004/ADACA/blob/7a805eaaf66f378405ee95311a020875dd5ffd12/docs/guides/engineering-workflow.md) | DESIGN에서 코드 스멜을 미리 찾고, CHECK에서 반복해 발견한 문제는 ANALYSIS에서 다음 작업의 점검 기준으로 남긴다. | The glossary inspired checks for code smells during DESIGN. In ANALYSIS, recurring CHECK findings become checks for future work. |
+| IEEE SWEBOK · CS2023 · [원칙 목록과 출처](https://github.com/23226004/ADACA/blob/7a805eaaf66f378405ee95311a020875dd5ffd12/docs/guides/software-engineering-principles-catalog.md) | 두 자료로 원칙의 수집 범위를 정하고, 관심사의 분리 같은 공통 원칙을 모듈 경계와 구현 사례에 연결했다. | These references shaped the scope of the catalog. The map connects principles such as separation of concerns to module boundaries and implementation examples. |
+| UI·UX 사례와 실험 · [디자인 가이드](https://github.com/23226004/ADACA/blob/7a805eaaf66f378405ee95311a020875dd5ffd12/docs/guides/ui-ux-design-principles.md) | 같은 콘텐츠로 시안을 비교하고, 긴 문구나 느린 로딩에서도 사용자가 과업을 끝낼 수 있는지 확인한다. | Teams compare designs with the same content and check whether users can complete the task with long text or slow loading. |
