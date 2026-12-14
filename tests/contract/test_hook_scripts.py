@@ -131,7 +131,8 @@ def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypat
                    capture_output=True, check=True)
     shutil.copytree(base, plugin / "original")
     (plugin / "original").rename(base / "original")
-    yaml_io.dump({"versions": [{"edition": "adaca", "version": "0.1.0", "path": "original"}]},
+    edition = yaml_io.load(base / "manifest.yaml")["standard"]["edition"]
+    yaml_io.dump({"versions": [{"edition": edition, "version": "0.1.0", "path": "original"}]},
                  base / "versions/index.yaml")
     entry = yaml_io.load(base / "manifest.yaml")
     entry["standard"]["version"] = "0.2.0"
@@ -144,7 +145,7 @@ def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypat
     env = {"CLAUDE_PLUGIN_DATA": str(tmp_path / "data"), "AUTODOCS_STANDARD_DIR": "/invalid"}
     code, out, err = run_hook("session_start.py", payload, env)
     assert code == 0 and not err and "state: compliant" in out
-    assert "adaca 0.1.0" in out and "docs/context/project-context.md" in out and "future.md" not in out
+    assert f"{edition} 0.1.0" in out and "docs/context/project-context.md" in out and "future.md" not in out
     (project / "README.md").unlink()
     code, out, err = run_hook("stop.py", payload, env)
     assert code == 0 and not err and "C01" in out

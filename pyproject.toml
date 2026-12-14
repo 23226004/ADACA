@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "pyyaml>=6"]
 build-backend = "hatchling.build"
 
 [project]
@@ -21,6 +21,9 @@ packages = ["src/autodocs"]
 # 표준(SSOT)은 저장소 루트 standard/ 한 곳에만 둔다. 패키징 시에만 복사한다.
 [tool.hatch.build.targets.wheel.force-include]
 "standard" = "autodocs/standard"
+"docs/guides" = "autodocs/guides"
+
+[tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

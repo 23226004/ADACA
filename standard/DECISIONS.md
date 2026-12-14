@@ -4,7 +4,7 @@
 
 결정이 엔진(init/audit)의 동작을 직접 바꾸는 순서대로 배열했다. D-01 ~ D-05 가 결정되면 엔진 구현을 시작할 수 있다.
 
-**2026-12-14 현황** · D-01~D-05의 기본 결정과 D-07의 버전 선택을 구현했다. D-02의 프리셋 범위, D-06, D-08~D-10은 검토 중이다.
+**2026-12-15 현황** · D-01~D-05의 기본 결정, D-07의 버전 선택과 D-10의 완료·재검토 기준을 구현했다. D-02의 프리셋 범위, D-06, D-08~D-09와 조직별 승인 기준은 검토 중이다.
 
 ---
 
@@ -85,6 +85,8 @@
 
 ### 배포용 색인 생성
 
+단계 가이드를 사용하는 버전을 보관할 때 해당 버전의 `docs/guides/`도 이전 표준 디렉터리의 `guides/`로 복사한다. 소스·휠에서 선언한 외부 가이드는 모두 `guides/<파일명>`으로 지문에 포함한다. `python -m tools.verify_release .`은 색인에 등록된 이전 버전의 가이드와 지문도 확인한다.
+
 아래 예시는 새 기본판 옆에 이전 표준 디렉터리 전체를 `standard/versions/previous/`로 복사해 둔 경우다. 각 디렉터리는 자체 진입점, 영역 파일, 템플릿과 동봉 가이드를 가진다. 이전 버전이 없으면 색인을 생략할 수 있다.
 
 ```bash
@@ -111,7 +113,9 @@ PYTHONPATH=src python tools/build_standard_index.py --standard standard versions
 
 ## D-10. Definition of Done
 
-제안서 3축(Development Workflow)의 "제어해야 하는 부분"에 있으나 내용이 없다. manifest 에 4항목 초안(테스트 통과, check 통과, 문서 갱신, PR 템플릿)을 넣었다. 리뷰 승인 수 등은 GitHub Workflow 축과 함께 결정.
+**2026-12-15 · AC-05 구현** — [공통 프로세스](../docs/guides/engineering-workflow.md#workflow.completion)가 완료 판단을 정의한다. 테스트·문서 검사와 영향 받은 문서 갱신을 확인하고, 수용 기준을 뒷받침할 근거가 충분하며 미해결 P0·P1이 없을 때 완료한다. PR에는 해당 검증 근거와 남은 위험을 적는다. 리뷰 승인 수는 별도로 정한다.
+
+작업 기록에 단계·항목 ID·판단·근거·다음 조치를 남긴다. 판단은 통과·수정 필요·미확인·해당 없음으로 구분한다. `workflow` 조회는 실행 결과를 추론하지 않는다. 근거 부족은 CHECK, 구현 불일치는 DO, 계약 누락은 DESIGN, 범위 변경은 PLAN으로 연결한다.
 
 ---
 
@@ -119,4 +123,4 @@ PYTHONPATH=src python tools/build_standard_index.py --standard standard versions
 
 - 모노레포 / 다중 패키지 프로젝트
 - GitHub Workflow 축 상세 (브랜치 전략, 커밋 컨벤션, PR 템플릿) — 별도 문서로 작성 예정
-- Codex / Gemini 어댑터 구현 — Claude 플러그인 완성 후
+- Gemini 확장 구현 (현재는 포인터만 제공)

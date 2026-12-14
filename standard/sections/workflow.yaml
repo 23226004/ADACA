@@ -1,29 +1,63 @@
-# -----------------------------------------------------------------------------
-# 4. 개발 워크플로우 (Development Workflow + 문서 표준 §6/§8 통합)
-#    문서 표준 §8 의 13단계와 구조 표준 §6 의 7단계를 하나로 합친 것.
-# -----------------------------------------------------------------------------
-task_start:                         # 어댑터가 AI 에게 강제하는 시작 절차
-  - read: [readme, project_context, requirements, architecture]
-  - read_related: [adr]
-  - analyze: 현재 Task / Issue
-  - run: autodocs audit                # 준수 상태 판정 (new / partial / compliant)
-  - decide: 영향 범위 (문서 + 계층)
-task_body:                          # 조건 → 행동. 조건 판단은 AI, 행동 결과 검증은 엔진(check)
-  - { when: proposal_needed,        then: "proposal 생성 또는 갱신" }
-  - { when: architecture_changed,   then: "architecture 갱신 (Mermaid 포함)" }
-  - { when: api_changed,            then: "api 갱신" }
-  - { when: database_changed,       then: "database 갱신 (Mermaid ERD 포함)" }
-  - { when: significant_decision,   then: "adr 생성" }
-  - { when: always,                 then: "구현 — change_resolution_order 순으로 낮은 계층 우선" }
-  - { when: always,                 then: "테스트" }
-  - { when: always,                 then: "영향 받은 문서만 갱신" }
-task_end:
-  - run: autodocs check                # 코드-문서 정합성 검증
-  - pull_request
-  - merge → changelog 갱신
-  - release? → release_note 생성 → project_context 갱신
-definition_of_done:                  # [D-10] 초안
-  - 테스트 통과
-  - autodocs check 통과
-  - 영향 받은 문서 갱신 완료
-  - PR 템플릿 항목 작성
+# 단계별 읽을 위치와 동작 ID. 점검 질문과 인계 기준은 한·영 가이드가 소유한다.
+guides:
+  workflow: {ko: engineering-workflow.md, en: engineering-workflow.en.md}
+  review: {ko: applying-engineering-principles.md, en: applying-engineering-principles.en.md}
+  map: {ko: software-engineering-principles-map.md, en: software-engineering-principles-map.en.md}
+  principle: {ko: software-engineering-principles-catalog.md, en: software-engineering-principles-catalog.en.md}
+  ui: {ko: ui-ux-design-principles.md, en: ui-ux-design-principles.en.md}
+
+stages:
+  PLAN:
+    verb: Align
+    actions: [read_context, audit, scope]
+    read: [readme, project_context, requirements, architecture]
+    read_related: [adr]
+    guide: workflow.plan
+    reviews: [review.plan]
+  DESIGN:
+    verb: Design
+    actions: [define_contract, design_tests]
+    guide: workflow.design
+    reviews: [review.design]
+  DO:
+    verb: Act
+    actions: [implement, test, update_docs]
+    # structure.change_resolution_order 순서로 구현하고 docs.types의 update_triggers를 확인한다.
+    guide: workflow.do
+    reviews: [review.do]
+  CHECK:
+    verb: Check
+    actions: [test, check, verify_evidence]
+    guide: workflow.check
+    reviews: [review.check]
+  ANALYSIS:
+    verb: Analyze
+    actions: [assess, handoff]
+    # 해당 시 PR 작성, 병합 후 changelog 갱신, 배포 시 release_note와 project_context 갱신
+    guide: workflow.analysis
+    reviews: [review.analysis]
+
+# 작업자가 선택하는 조건. API 사용 여부나 직무만으로 선택하지 않는다.
+contexts:
+  retry:
+    condition: review.retry
+    stages:
+      PLAN:     {review: review.retry.plan,     branches: [map.retry]}
+      DESIGN:   {review: review.retry.design,   branches: [map.soc, map.retry]}
+      DO:       {review: review.retry.do,       branches: [map.soc, map.retry]}
+      CHECK:    {review: review.retry.check,    branches: [map.retry]}
+      ANALYSIS: {review: review.retry.analysis, branches: [map.retry]}
+    evidence: [request_trace, order_state, refund_count]
+  ui:
+    condition: ui.flow
+    stages:
+      PLAN:     {review: ui.plan}
+      DESIGN:   {review: ui.design}
+      DO:       {review: ui.do}
+      CHECK:    {review: ui.check}
+      ANALYSIS: {review: ui.analysis}
+
+# D-10. 자동 검사가 끝난 뒤 증거와 남은 위험은 사람이 검토한다.
+definition_of_done:
+  guide: workflow.completion
+  revisit: {insufficient_evidence: CHECK, implementation: DO, contract: DESIGN, scope: PLAN}

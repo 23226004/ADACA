@@ -5,7 +5,7 @@ import hashlib
 from pathlib import Path
 
 from autodocs.foundation import AutodocsError, ManifestInvalid, PathEscape, StandardRef, norm_rel, safe_path
-from autodocs.platform import standard, yaml_io
+from autodocs.platform import guides, standard, yaml_io
 
 INDEX = "versions/index.yaml"
 
@@ -84,6 +84,16 @@ def fingerprint(manifest: standard.Manifest) -> StandardRef:
         raw = manifest.inputs[path] if norm_rel(rel) in hashes else path.read_bytes()
         hashes[norm_rel(rel)] = hashlib.sha256(raw).digest()
         manifest.inputs[path] = raw  # 생성 시 지문을 확인한 바이트를 그대로 사용한다.
+    # 소스·플러그인(docs/guides)과 휠(guides), 이전 버전(guides)의 논리 경로를 일치시킨다.
+    if "guides" in manifest["workflow"]:
+        directory = guides.location(manifest)
+        for paths in manifest["workflow"]["guides"].values():
+            for rel in paths.values():
+                path = safe_path(directory, rel)
+                if path.is_file():
+                    if path not in manifest.inputs:
+                        manifest.inputs[path] = path.read_bytes()
+                    hashes["guides/" + rel] = hashlib.sha256(manifest.inputs[path]).digest()
     digest = hashlib.sha256()
     for name, value in sorted(hashes.items()):
         digest.update(name.encode("utf-8") + b"\0" + value)

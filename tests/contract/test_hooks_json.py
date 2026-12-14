@@ -122,10 +122,12 @@ def test_marketplace_json_points_at_this_repo():
     """marketplace.json 은 이 저장소 자신을 플러그인으로 선언하고, 버전은 plugin.json 과 같아야 한다."""
     mk = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
     pj = json.loads((REPO / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    assert mk["name"] == "adaca" and mk["owner"]["name"]
-    (entry,) = [p for p in mk["plugins"] if p["name"] == "autodocs"]
+    from autodocs.platform import standard
+    spec = standard.load_manifest(REPO / "standard")["adapters"]["claude"]
+    assert mk["name"] == spec["marketplace"] and mk["owner"]["name"]
+    (entry,) = [p for p in mk["plugins"] if p["name"] == spec["plugin"]]
     assert entry["source"] == "./" and "\\" not in entry["source"]
     assert entry["version"] == pj["version"], "plugin.json 과 marketplace.json 의 version 이 다르면 사용자에게 갱신이 전달되지 않음"
     for f in ("install.sh", "install.ps1"):
         text = (REPO / f).read_text(encoding="utf-8")
-        assert "23226004/ADACA" in text and '"adaca"' in text and '"autodocs"' in text
+        assert all(f'"{spec[key]}"' in text for key in ("repository", "marketplace", "plugin"))

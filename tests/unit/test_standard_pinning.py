@@ -8,6 +8,7 @@ import pytest
 from autodocs import cli
 from autodocs.platform import fs, yaml_io
 
+EDITION = yaml_io.load(Path(__file__).resolve().parents[2] / "standard/manifest.yaml")["standard"]["edition"]
 MARKER = ".standard/project.yaml"
 ARGS = ["--name", "demo", "--kind", "web", "--language", "python", "--api"]
 
@@ -38,7 +39,7 @@ def installed(manifest, tmp_path, capsys):
     shutil.copytree(base, old)
     old = old.rename(base / "archive")
     index = base / "versions/index.yaml"
-    yaml_io.dump({"versions": [{"edition": "adaca", "version": "0.1.0", "path": "archive"}]}, index)
+    yaml_io.dump({"versions": [{"edition": EDITION, "version": "0.1.0", "path": "archive"}]}, index)
     entry = yaml_io.load(base / "manifest.yaml")
     entry["standard"]["version"] = "0.2.0"
     entry["scan"]["skip_dirs"].append("docs")
@@ -53,7 +54,7 @@ def installed(manifest, tmp_path, capsys):
 def test_exact_selection_in_all_commands(installed, capsys):
     base, root, old, current = installed
     marker = yaml_io.load(root / MARKER)
-    assert marker["standard_edition"] == "adaca" and marker["standard_version"] == "0.1.0"
+    assert marker["standard_edition"] == EDITION and marker["standard_version"] == "0.1.0"
     assert len(bytes.fromhex(marker["standard_digest"])) == 32
     assert current["state"] == "compliant" and not current["findings"]
     assert run(capsys, base, root, "audit") == run(capsys, base, root, "check") == current
@@ -84,7 +85,7 @@ def test_unavailable_or_modified_standard_stops_before_scan(installed, capsys, m
         patch.setattr(fs, "scan", lambda *_: pytest.fail("scanned before resolving standard"))
         flags = ("--override", "test") if command == "check" else ()
         error = run(capsys, base, root, command, *flags, code=2)
-    assert "adaca" in error and "0.1.0" in error and "--standard" in error
+    assert EDITION in error and "0.1.0" in error and "--standard" in error
     assert tree(root) == before
     target.write_bytes(content)
     assert run(capsys, base, root, "check") == current
@@ -173,7 +174,7 @@ def test_index_rejects_ambiguous_incorrect_or_unsafe_entries(installed, capsys, 
     yaml_io.dump(index, path)
     before = tree(root)
     error = run(capsys, base, root, "check", "--override", "skip", code=2)
-    assert "adaca" in error and "0.1.0" in error and "--standard" in error
+    assert EDITION in error and "0.1.0" in error and "--standard" in error
     assert tree(root) == before
 
 
@@ -246,6 +247,7 @@ def test_pre_split_standard_and_marker(manifest, tmp_path, capsys):
     before = tree(root)
     original = run(capsys, old, root, "check")
     entry = yaml_io.load(base / "manifest.yaml")
+    entry["standard"]["edition"] = "adaca"  # 단일 파일의 기본 배포판
     entry["standard"]["version"] = "0.2.0"
     yaml_io.dump(entry, base / "manifest.yaml")
     yaml_io.dump({"versions": [{"edition": "adaca", "version": "0.1.0", "path": "versions/old"}]},

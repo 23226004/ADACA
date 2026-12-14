@@ -13,6 +13,16 @@ description: 회사 엔지니어링 표준(AI Harness Engineering Standard)이 �
 2. `sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root "$PWD" audit` 를 실행한다. `compliant` 가 아니면 먼저 그 문제를 사용자에게 알린다 (`new` → /std-init, `legacy` → /std-adopt).
 3. 작업과 관련된 문서를 읽는다: `requirements`(무엇을), `architecture`(구조), 관련 `adr`.
 
+## 단계별 원칙과 근거
+
+[단계 정의](../../standard/sections/workflow.yaml)의 Align(PLAN) → Design(DESIGN) → Act(DO) → Check(CHECK) → Analyze(ANALYSIS)를 따른다. 재시도 조건(`review.retry`)은 대상 프로젝트에서 다음처럼 조회한다.
+
+```sh
+sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root "$PWD" workflow --tool claude --lang ko --context retry --json
+```
+
+영어는 `--lang en`을 쓴다. 일반 작업은 `--context retry`를 빼고 해당 조건을 고른다. 선택된 버전의 `guide_root`에서 원칙 지도와 단계별 참조를 읽는다. 가이드가 없거나 CLI만 통과한 경우 업무 결과를 미확인으로 남긴다. 대상 프로젝트의 `docs/`에 단계·항목 ID·판단·근거·다음 조치를 기록한다. 수용 근거가 충분하고 P0·P1이 해소되었을 때만 `workflow.completion`에 따라 완료한다.
+
 ## 영향 범위 판단 — 어떤 문서를 갱신하는가
 
 **변경 영향이 있는 문서만** 갱신한다. 모든 문서를 손대지 않는다. 문서별 `update_triggers`를 확인한다. 아래 표는 문서 키를 사용한다.
