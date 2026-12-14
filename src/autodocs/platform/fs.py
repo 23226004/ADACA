@@ -44,8 +44,11 @@ def _case_clash(path: Path) -> str | None:
     """대소문자 무시 FS(macOS/Windows) 대비: 이름만 다른 형제가 있으면 그 이름. (Readme.md vs README.md)"""
     if not path.parent.is_dir():
         return None
+    names = os.listdir(path.parent)
+    if path.name in names:
+        return None
     low = path.name.lower()
-    return next((n for n in os.listdir(path.parent) if n.lower() == low and n != path.name), None)
+    return next((n for n in names if n.lower() == low), None)
 
 
 def write_text(root: Path, rel: str, content: str) -> bool:
@@ -82,11 +85,12 @@ def preflight(root: Path, targets: list[tuple[str, str]]) -> None:
     경로 탈출이나 종류 불일치(파일 자리에 디렉터리 등)가 하나라도 있으면 아무것도 쓰지 않는다 (원자성)."""
     for rel, kind in targets:
         p = safe_path(root, rel)
+        # 대소문자를 구분하지 않는 파일시스템에서는 다른 철자여도 exists()가 참이다.
+        if clash := _case_clash(p):
+            raise AutodocsError(f"대소문자만 다른 항목이 이미 있습니다: {clash} (표준 이름: {p.name})")
         if p.is_symlink():
             continue
         if kind == "dir" and p.exists() and not p.is_dir():
             raise AutodocsError(f"디렉터리 자리에 파일이 있습니다: {rel}")
         if kind == "file" and p.is_dir():
             raise AutodocsError(f"파일 자리에 디렉터리가 있습니다: {rel}")
-        if not p.exists() and (clash := _case_clash(p)):
-            raise AutodocsError(f"대소문자만 다른 항목이 이미 있습니다: {clash} (표준 이름: {p.name})")
