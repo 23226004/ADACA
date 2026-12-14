@@ -44,7 +44,8 @@ def from_dict(manifest: dict, raw: dict) -> Profile:
     if data.get("layout_preset", "generic") not in presets:
         raise ProfileInvalid(f"project.yaml layout_preset={data.get('layout_preset')!r} 는 presets 에 없습니다 ({', '.join(presets)})")
     known = {k: v for k, v in data.items() if k in _KNOWN}
-    extra = {k: v for k, v in raw.items() if k not in _KNOWN}
+    # 확장 필드의 스키마 기본값도 조건 평가와 마커 저장에 사용한다.
+    extra = {k: v for k, v in (raw | data).items() if k not in _KNOWN}
     return Profile(**known, extra=extra)
 
 

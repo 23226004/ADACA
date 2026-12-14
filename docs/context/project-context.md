@@ -58,7 +58,7 @@
 
 | 항목 | 상태 | 비고 |
 |---|---|---|
-| 엔진 골격 (init/adopt/audit/check, C01~C11) | 완료 | 테스트 134개 (unit 110 + contract 24) |
+| 엔진 골격 (init/adopt/audit/check, C01~C11) | 완료 | [표준 실행 전 검증과 심각도 적용](../requirements/requirements.md#req-005-표준을-코드에-하드코딩하지-않음) · [CLI 회귀 테스트](../../tests/unit/test_standard_execution.py) |
 | PROP-001 리뷰 수정 1~5단계 + 재검증 4회 | 완료 | `docs/proposals/PROP-001-engine-review.md` |
 | 문서 템플릿 11종 | 완료 | `standard/templates/` |
 | Claude Code 플러그인 (commands 4·skill 1·hooks 3) | 완료 (실세션 검증됨) | `tests/contract/` 24건 + `live-run.json` 증거. hooks.json 변경 시 재검증 필요 (freshness 테스트) |

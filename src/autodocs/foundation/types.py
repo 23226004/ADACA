@@ -38,6 +38,10 @@ class Finding:
     fix_hint: str | None = None
 
 
+class Diagnostic(Finding):
+    """검사에서 나온 분석 한계·사용 권고. 규칙 위반의 심각도를 적용하지 않는다."""
+
+
 @dataclass(frozen=True)
 class Snapshot:
     """파일 시스템을 정확히 한 번 스캔한 결과. 모든 check 는 이것만 본다 (O(n) 보장).

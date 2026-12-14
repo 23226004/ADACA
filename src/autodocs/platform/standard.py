@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from autodocs.foundation import StandardNotFound, safe_path
+from autodocs.foundation import AutodocsError, ManifestInvalid, StandardNotFound, safe_path
 from autodocs.platform.manifest_schema import validate
 from autodocs.platform.yaml_io import load
 
@@ -38,8 +38,14 @@ def _must(d: Path, origin: str) -> Path:
 
 
 def load_manifest(standard_dir: Path) -> dict:
-    m = load(standard_dir / MANIFEST)
-    validate(m)                               # 구조·enum·참조 무결성. 실패는 ManifestInvalid 하나로
+    path = safe_path(standard_dir, MANIFEST)
+    try:
+        m = load(path, manifest=True)
+        validate(m)
+    except ManifestInvalid as exc:
+        raise ManifestInvalid(f"{path} — {exc}") from exc
+    except (AutodocsError, OSError, UnicodeError) as exc:
+        raise ManifestInvalid(str(exc)) from exc
     m["_dir"] = str(standard_dir.resolve())   # 템플릿 경로 해석용
     return m
 

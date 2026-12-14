@@ -15,7 +15,7 @@ allowed-tools: Bash(sh *), Bash(python3 *), Bash(python *), Read, Glob, AskUserQ
 sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root "$PWD" adopt --name <name> --kind <kind> --language <language> [--api] [--db] $ARGUMENTS
 ```
 
-3. 생성된 `docs/proposals/PROP-000-adopt-standard.md` 를 연다. "미분류 소스 파일" 표가 계층 배치 대상이다.
+3. 종료 2이면 오류를 보여주고 멈춘다. 성공하면 생성된 `docs/proposals/PROP-000-adopt-standard.md` 를 연다. "미분류 소스 파일" 표가 계층 배치 대상이다.
 
 ## 2단계 — 계획서 채우기 (코드 이동은 아직 하지 않는다)
 

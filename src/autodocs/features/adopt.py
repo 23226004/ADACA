@@ -9,15 +9,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autodocs.features import init, layout
+from autodocs.features import checks, init, layout
 from autodocs.features.checks.structure import Resolver
 from autodocs.foundation import Profile, norm_rel
 from autodocs.platform import fs
 
+
 def run(manifest: dict, root: Path, profile: Profile, *, with_adapters: bool = True) -> tuple[init.InitResult, str]:
+    checks.bind(manifest)
     plan_rel = norm_rel(manifest["compliance"]["adopt_plan"])
     snap_before = fs.scan(root, manifest["scan"])
-    res = init.run(manifest, root, profile, with_adapters=with_adapters, extra_files=(plan_rel,))
+    res = init.create_files(manifest, root, profile, with_adapters=with_adapters, extra_files=(plan_rel,))
     preset = layout.preset_of(manifest, profile)
     resolver = Resolver(snap_before, layout.layer_dirs(manifest, profile), preset, manifest["scan"])
     unclassified = sorted(f for f in snap_before.source_files

@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from string import Template
 
-from autodocs.features import layout, profile as profile_mod
+from autodocs.features import checks, layout, profile as profile_mod
 from autodocs.foundation import Profile
 from autodocs.platform import fs, standard
 
@@ -26,6 +26,13 @@ class InitResult:
 
 def run(manifest: dict, root: Path, profile: Profile, *, with_adapters: bool = True,
         extra_files: tuple[str, ...] = ()) -> InitResult:
+    checks.bind(manifest)
+    return create_files(manifest, root, profile, with_adapters=with_adapters, extra_files=extra_files)
+
+
+def create_files(manifest: dict, root: Path, profile: Profile, *, with_adapters: bool,
+                 extra_files: tuple[str, ...]) -> InitResult:
+    """init과 adopt가 표준 검증을 끝낸 뒤 공유하는 비파괴 생성 단계."""
     root = fs.require_dir(root, "프로젝트 루트")
     res = InitResult()
     subs = _substitutions(manifest, profile)

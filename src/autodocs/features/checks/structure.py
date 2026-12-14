@@ -4,14 +4,14 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from autodocs.features import layout
-from autodocs.foundation import Context, Finding, Severity, Snapshot, norm_rel
+from autodocs.foundation import Context, Diagnostic, Finding, Severity, Snapshot, norm_rel
 from autodocs.platform import imports
 
 _H = "structure"
 
 
-def _f(msg: str, path: str | None = None, hint: str | None = None, sev: Severity = Severity.ERROR) -> Finding:
-    return Finding(_H, sev, msg, path, hint)
+def _f(msg: str, path: str | None = None, hint: str | None = None) -> Finding:
+    return Finding(_H, Severity.ERROR, msg, path, hint)
 
 
 def required_dirs_present(ctx: Context) -> list[Finding]:
@@ -29,7 +29,7 @@ def layer_dirs_present(ctx: Context) -> list[Finding]:
            for lid, d in dirs.items() if not ctx.snapshot.has_dir(d)]
     warn = layout.preset_warning(ctx.manifest, ctx.profile)
     if warn:
-        out.append(_f(warn, ctx.manifest["compliance"]["marker"]["path"], sev=Severity.WARNING))
+        out.append(Diagnostic(_H, Severity.WARNING, warn, ctx.manifest["compliance"]["marker"]["path"]))
     return out
 
 
@@ -50,10 +50,10 @@ def dependency_direction(ctx: Context) -> list[Finding]:
         lang = languages.get(PurePosixPath(rel).suffix)
         scan = imports.extract(PurePosixPath(rel), ctx.snapshot.read(rel), lang)
         if scan.error == "unsupported":
-            out.append(_f(f"{lang}: import 해석 미지원 — 의존성 검사에서 제외됨", rel, sev=Severity.INFO))
+            out.append(Diagnostic(_H, Severity.INFO, f"{lang}: import 해석 미지원 — 의존성 검사에서 제외됨", rel))
             continue
         if scan.error:
-            out.append(_f(f"파싱 실패로 의존성 검사에서 제외됨: {scan.error}", rel, sev=Severity.INFO))
+            out.append(Diagnostic(_H, Severity.INFO, f"파싱 실패로 의존성 검사에서 제외됨: {scan.error}", rel))
             continue
         seen: set[str] = set()   # 파일당 목적지 계층별 1건 (같은 계층으로의 여러 import 는 첫 번째만 보고)
         for ref in scan.refs:

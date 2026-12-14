@@ -8,22 +8,18 @@ from __future__ import annotations
 import re
 
 from autodocs.foundation import ManifestInvalid, Profile, ProfileInvalid, norm_rel
-
-_WHEN = re.compile(r"^project_profile\.(\w+)\s*==\s*(true|false)$")
+from autodocs.platform.manifest_schema import parse_when
 
 
 def _when_ok(expr: str | None, profile: Profile | None) -> bool:
     """`when: project_profile.has_api == true` 형태만 지원. profile 없으면 조건부는 요구하지 않음."""
-    if not expr:
-        return True
+    field, expected = parse_when(expr)
     if profile is None:
         return False
-    m = _WHEN.match(expr.strip())
-    if not m:
-        raise ManifestInvalid(f"지원하지 않는 when 식: {expr!r} (project_profile.<field> == true|false 만 가능)")
-    field, want = m.groups()
-    actual = getattr(profile, field, profile.extra.get(field))
-    return bool(actual) == (want == "true")
+    actual = profile.extra.get(field, getattr(profile, field, None))
+    if not isinstance(actual, bool):
+        raise ProfileInvalid(f"project.yaml {field} 값은 bool 이어야 합니다")
+    return actual is expected
 
 
 def required_docs(manifest: dict, profile: Profile | None) -> dict[str, dict]:

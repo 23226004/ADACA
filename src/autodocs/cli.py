@@ -58,8 +58,8 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--name", required=True)
         s.add_argument("--kind", required=True)
         s.add_argument("--language", required=True)
-        s.add_argument("--api", action="store_true", dest="has_api")
-        s.add_argument("--db", action="store_true", dest="has_database")
+        s.add_argument("--api", action="store_true", dest="has_api", default=argparse.SUPPRESS)
+        s.add_argument("--db", action="store_true", dest="has_database", default=argparse.SUPPRESS)
         s.add_argument("--preset", default=None, dest="layout_preset", help="기본: 언어별 default_for (Python=python-package)")
         s.add_argument("--no-adapters", action="store_true", help="CLAUDE.md 등 포인터 파일을 만들지 않음")
         s.set_defaults(func=fn)
@@ -97,7 +97,7 @@ def _log_override(root: Path, log_rel: str, reason: str, rep) -> None:
 def _profile(args, manifest: dict):
     return profile_mod.from_dict(manifest, {
         "name": args.name, "kind": args.kind, "language": args.language,
-        "has_api": args.has_api, "has_database": args.has_database,
+        **{k: vars(args)[k] for k in ("has_api", "has_database") if k in vars(args)},
         "layout_preset": args.layout_preset or layout.default_preset(manifest, args.language),
         "standard_version": manifest["standard"]["version"],
     })
