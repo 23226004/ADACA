@@ -28,6 +28,13 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def readme_version(text: str) -> re.Match[str]:
+    """과거 이력·휠 버전을 제외하고 이 저장소의 표준 선언만 찾는다."""
+    fields = list(re.finditer(r"^이 프로젝트는 [^\n]*?AI Harness Engineering Standard v(\S+)", text, re.M))
+    require(len(fields) == 1, "README.md: 현재 표준 버전 선언이 하나 필요합니다")
+    return fields[0]
+
+
 def names(paths, tool: str = "") -> list[str]:
     actual = []
     for path in sorted(paths):
@@ -70,6 +77,9 @@ def verify_adapters(root: Path, m: dict) -> None:
         if spec.get("status") == "planned":
             require(not spec.get("provides") and not re.search(rf"plugin install \S+@{re.escape(name)}\b", readme),
                     f"{name}: planned 항목은 설치할 수 없습니다")
+    edition, version = versions.identity(m["standard"])
+    require(edition == specs["claude"]["marketplace"], "배포판과 Claude marketplace 이름 불일치")
+    require(readme_version(readme).group(1) == version, f"README.md: 현재 표준 버전 불일치 (기대 {version})")
     verify_marketplace(root, specs["claude"], readme)
 
 

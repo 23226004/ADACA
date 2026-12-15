@@ -11,7 +11,7 @@ from pathlib import Path
 from autodocs.features import profile
 from autodocs.foundation import safe_path
 from autodocs.platform import standard, versions, yaml_io
-from tools.verify_release import read, require, verify
+from tools.verify_release import read, readme_version, require, verify
 
 CORE_SKILL = "adaca-core-workflow"
 COMMON = ("src/autodocs", "standard/templates", "bin", "commands", "hooks", "skills")
@@ -57,12 +57,45 @@ def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
 
 def compare(source: Path, target: Path) -> None:
     model = standard.load_manifest(target / "standard")
-    wanted = expected(source, model["standard"]["edition"], model["adapters"]["claude"]["repository"])
+    edition = model["standard"]["edition"]
+    for owner, version in versions.read_index(model, optional=True):
+        require(owner == edition, f"{edition}의 색인에 다른 배포판이 있습니다: {owner} {version}")
+    wanted = expected(source, edition, model["adapters"]["claude"]["repository"])
     for rel, content in wanted.items():
         require((target / rel).read_bytes() == content.encode("utf-8"), f"허용되지 않은 변경: {rel}")
     left, right = hashes(source), hashes(target)
     differences = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
     require(not differences, f"공통 파일 해시 불일치: {differences}")
+
+
+def edition_readme(text: str, edition: str, version: str) -> str:
+    """파생판의 설치 절차와 이력은 보존하고 현재 버전과 복구 안내만 갱신한다."""
+    field = readme_version(text)
+    text = text[:field.start(1)] + version + text[field.end(1):]
+    start, end = "<!-- edition-policy -->", "<!-- /edition-policy -->"
+    block = f"""{start}
+### 표준 선택과 복구 / Standard selection and recovery
+
+이 체크아웃의 배포판은 `{edition}`이다. 기존 프로젝트는 채택한 판을 유지한다. 배포판·지문이 없는 이전 마커는 이 저장소에서 최초 채택 커밋을 확인한 뒤 그 커밋의 `standard/`를 별도로 지정한다. 다른 배포판의 같은 버전 번호로 대체하지 않는다.
+
+For an older marker without an edition or digest, identify the adoption commit and select its original standard explicitly. Review changes on a project copy before switching versions.
+
+```bash
+python -m tools.verify_release .
+autodocs --standard /path/to/original/standard --root /path/to/project check --json
+```
+
+전환한 복사본에서 `autodocs --root /path/to/copy workflow --tool codex --lang ko --json`으로 배포판·버전·가이드 경로를 확인한다. [전환 절차](standard/DECISIONS.md#복구와-수동-전환) · [한국어](docs/adr/ADR-001.md) · [English](docs/adr/ADR-001.en.md)
+
+같은 이름의 Codex 스킬은 한 번에 한 체크아웃만 연결한다. CLI는 배포판별 가상환경에 설치한다.
+{end}"""
+    if start in text or end in text:
+        require(text.count(start) == text.count(end) == 1 and text.index(start) < text.index(end),
+                "README.md: 배포판 복구 안내 범위 오류")
+        return text[:text.index(start)] + block + text[text.index(end) + len(end):]
+    heading = "## 문서 안내\n"
+    require(text.count(heading) == 1, "README.md: 문서 안내 위치를 확인하세요")
+    return text.replace(heading, block + "\n\n" + heading)
 
 
 def write_candidate_marker(downstream: Path, out: Path) -> None:
@@ -97,6 +130,9 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
     for rel, text in content.items():
         (out / rel).parent.mkdir(exist_ok=True, parents=True)
         (out / rel).write_text(text, encoding="utf-8")
+    readme = out / "README.md"
+    info = yaml_io.load(out / "standard/manifest.yaml")["standard"]
+    readme.write_text(edition_readme(read(readme), edition, info["version"]), encoding="utf-8")
     # 파생판 고유의 설명과 호출 이름은 유지하고 공통 조회 절차만 연결한다.
     rel = f"adapters/codex/{CORE_SKILL}/SKILL.md"
     skill = read(downstream / rel)
@@ -111,7 +147,10 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
     (out / rel).parent.mkdir(parents=True)
     (out / rel).write_text(skill, encoding="utf-8")
     context = out / "docs/context/project-context.md"
-    context.write_text(read(context).replace("adaca-workflow", CORE_SKILL), encoding="utf-8")
+    name = read(readme).splitlines()[0].removeprefix("# ")
+    body = read(context).replace("adaca-workflow", CORE_SKILL)
+    context.write_text(body.replace("# 프로젝트 컨텍스트 — autodocs", f"# 프로젝트 컨텍스트 — {name}", 1),
+                       encoding="utf-8")
     write_candidate_marker(downstream, out)
     verify(out)
     compare(source, out)
