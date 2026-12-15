@@ -23,7 +23,7 @@ platform/manifest_schema.py platform/standard.py platform/versions.py platform/y
 BUILD = """
 pyproject.toml hatch_build.py README.md uv.lock .standard/project.yaml
 tools/verify_release.py tools/release_files.py tools/package_checks.py
-tools/artifact_versions.py tools/supply_history.py
+tools/artifact_versions.py tools/supply_history.py tools/supply_ledger.py
 """.split()
 BASELINE = "tools/release-baseline.json"
 INSTALL = ("install.sh", "install.ps1", ".claude-plugin/marketplace.json")

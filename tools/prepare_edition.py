@@ -26,7 +26,7 @@ def hashes(root: Path) -> dict:
     common = {name: row for name, row in inventory.items()
               if name.startswith(tuple(folder + "/" for folder in COMMON))
               or (name in release_files.BUILD and name not in ("README.md", ".standard/project.yaml"))}
-    for name in ("tools/release_candidate.py", "tools/check_upgrade.py"):
+    for name in ("tools/release_candidate.py", "tools/check_upgrade.py", "tools/manage_supply.py"):
         common[name] = hashlib.sha256(release_files.regular(root, name).read_bytes()).hexdigest()
     return common
 
@@ -225,7 +225,7 @@ if __name__ == "__main__":
     parser.add_argument("--previous-ref", required=True, help="파생판 직전 공급 커밋")
     parser.add_argument("--previous-plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
     parser.add_argument("--plugin-version", help="파생판이 별도로 올릴 플러그인 버전")
-    parser.add_argument("--supply-approvals", type=Path, help="직전 공급 승인 디렉터리")
+    parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
     args = parser.parse_args()
     try:
         prepare(args.source, args.downstream, args.output, args.edition,

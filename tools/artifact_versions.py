@@ -16,7 +16,7 @@ else:
 
 from autodocs.foundation import ManifestInvalid
 
-from tools import release_files, supply_history
+from tools import release_files, supply_history, supply_ledger
 
 BASELINE = release_files.BASELINE
 UNITS = ("engine", "plugin")
@@ -235,6 +235,17 @@ def read_original(repo: Path, commit: str, path: Path, digest: str, out: Path) -
 def _supplied(repo: Path, engine: str, plugin: str, approvals: Path | None):
     """Return the two verified unit receipts and independent comparison rows."""
     with TemporaryDirectory() as tmp:
+        if approvals is not None and approvals.is_file():
+            folder = Path(tmp) / "confirmed"
+            heads = supply_ledger.snapshot(approvals, repo, folder)
+            exported = folder if any(row["record_format"] != "legacy" for row in heads.values()) else None
+            prior, rows = _supplied(repo, engine, plugin, exported)
+            for unit, row in heads.items():
+                expected = dict(row["fingerprint"], commit=row["commit"], version=row["version"])
+                supply_history.require(_unit(prior, unit) == expected and
+                                       all(prior[k] == row[k] for k in ("repository", "edition")),
+                                       f"{unit} 직전 승인 불일치")
+            return prior, rows
         cache = {}
         units, rows, identity = {}, {}, None
         for unit, ref in zip(UNITS, (engine, plugin)):
@@ -353,7 +364,7 @@ if __name__ == "__main__":
     parser.add_argument("repository", type=Path)
     parser.add_argument("ref", help="실제로 배포한 태그 또는 커밋")
     parser.add_argument("--plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
-    parser.add_argument("--supply-approvals", type=Path, help="후보 밖에서 관리하는 직전 공급 승인 디렉터리")
+    parser.add_argument("--supply-approvals", type=Path, help="후보 밖에서 관리하는 공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
     args = parser.parse_args()
     try:
         prior = historical(args.repository, args.ref, args.plugin_ref, approvals=args.supply_approvals)
