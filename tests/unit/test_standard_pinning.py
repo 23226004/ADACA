@@ -31,6 +31,7 @@ def tree(root):
 @pytest.fixture
 def installed(manifest, tmp_path, capsys):
     base = shutil.copytree(manifest["_dir"], tmp_path / "standard")
+    shutil.copytree(Path(manifest["_dir"]).parent / "docs/guides", base / "guides")
     root = tmp_path / "project"
     root.mkdir()
     run(capsys, base, root, "init")

@@ -1,4 +1,4 @@
-"""휠에 들어갈 가이드 색인을 만들기 전에 선언과 설치 자료를 대조한다."""
+"""소스 배포본과 휠을 만들기 전에 표준을 검증하고 휠에만 가이드 색인을 넣는다."""
 import json
 import sys
 from pathlib import Path
@@ -19,11 +19,13 @@ class GuideIndex(BuildHookInterface):
             index = verify(root)
         finally:
             del sys.path[:2]
+        if self.target_name != "wheel":
+            return
         self.temp = TemporaryDirectory()
         path = Path(self.temp.name) / "guide-index.json"
         path.write_text(json.dumps(index, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         build_data["force_include"][str(path)] = "autodocs/guide-index.json"
 
     def finalize(self, version, build_data, artifact_path):
-        if version != "editable":
+        if self.target_name == "wheel" and version != "editable":
             self.temp.cleanup()
