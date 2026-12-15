@@ -123,6 +123,25 @@ python -m tools.check_upgrade --previous "$PREVIOUS" --scope project
 검사에는 Git, Claude Code, pip, 개발 의존성과 PyYAML을 캐시한 uv가 필요하다. 커밋한 변경만 검사한다. 직전 공급본이 바뀌면 해당 저장소의 태그나 SHA로 `python -m tools.artifact_versions . "$PREVIOUS"`를 실행하고 결과를 검토한 뒤 `tools/release-baseline.json`을 갱신한다.
 
 The upgrade check builds trusted Git commits only (default candidate: HEAD). It needs Git, Claude Code, Python with pip and the dev dependencies, and uv with PyYAML cached offline. It compares fresh installs, upgrades and retries in disposable environments. To prepare the next release, review the output of `python -m tools.artifact_versions . "$PREVIOUS"` against the last distribution before updating `tools/release-baseline.json`. Never use an unreleased candidate as its own baseline.
+#### 배포 후보 만들기와 재검증 / Building and rechecking a release candidate
+
+검토한 저장소의 깨끗한 체크아웃에서 `uv sync --locked --extra dev`로 환경을 맞추고 가상환경을 활성화한다. 아래 HEAD의 전체 SHA가 승인한 커밋과 일치하는지 확인한다. 출력은 새 경로를 쓴다. 위의 두 설치 범위 검사도 같은 커밋으로 실행한다.
+
+Use the locked development environment in a trusted checkout. Confirm the repository, edition and full HEAD SHA against the approved release. Run both upgrade checks above for that commit. Use a new output directory for each candidate.
+
+```sh
+REPOSITORY=https://github.com/23226004/ADACA
+EDITION=adaca
+COMMIT=$(git rev-parse --verify HEAD)
+OUTPUT="$PWD/dist/$EDITION-$COMMIT"
+python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT"
+# 게시 직전에 같은 환경에서 실행 / Run again immediately before publication
+python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT" --recheck
+```
+
+승인한 Git 파일로 소스 배포본을 만들고 검증한 뒤 Git 없는 폴더에서 휠을 재빌드한다. 두 파일과 `release.json`, `SHA256SUMS`를 함께 보관한다. 재검증이 실패하면 게시를 중단한다. `python -m tools.verify_release . --sdist <sdist> --wheel <wheel>`은 작업 폴더와 대조하는 개발용 검사다. [배포 기준](docs/adr/ADR-003.md)
+
+The tool checks the source archive against selected Git blobs before rebuilding the wheel without Git. Keep both artifacts, `release.json` and `SHA256SUMS` together. Local `verify_release` compares against the working tree. Publication requires a successful pinned `--recheck`. Neither command publishes files. [Release policy](docs/adr/ADR-003.en.md)
 <!-- /artifact-upgrade -->
 
 ### CLI 로 (플러그인 없이, CI 등)

@@ -81,6 +81,14 @@ def snapshot(root: Path, commit: str) -> dict:
     engine = {"shared": shared, "package": project["project"],
               "wheel": project["tool"]["hatch"]["build"]["targets"]["wheel"],
               "hook": hashlib.sha256(hook.read_bytes()).hexdigest() if hook.exists() else None}
+    # Preserve the earlier fingerprint format for commits that predate ADR-003.
+    if (root / "tools/release_files.py").is_file():
+        engine["build"] = project["build-system"]
+        engine["sdist"] = project["tool"]["hatch"]["build"]["targets"]["sdist"]
+        engine["verification"] = {
+            name: hashlib.sha256((root / "tools" / name).read_bytes()).hexdigest()
+            for name in ("release_files.py", "package_checks.py", "artifact_versions.py", "verify_release.py")
+        }
     plugin = {"shared": shared, "manifest": _json(root / PLUGIN),
               "engine": engine_version(root), "dependencies": project["project"].get("dependencies", [])}
     return {

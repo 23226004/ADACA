@@ -1,25 +1,25 @@
-"""배포 전 소스·어댑터 및 휠을 검사한다. 각 루트는 별개로 판정한다."""
+"""배포 전 소스·어댑터·소스 배포본 및 휠을 검사한다. 각 루트는 별개로 판정한다."""
 from __future__ import annotations
 
 import argparse
 import json
 import re
+import subprocess
 import tarfile
-from email.parser import BytesParser
+import zlib
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 from autodocs.features import profile
 from autodocs.features.release import validate_bundle
 from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef, safe_path
 from autodocs.platform import standard, versions, yaml_io
 from tools import artifact_versions
+from tools.package_checks import verify_sdist, verify_wheel
+from tools.release_files import HOOKS
 
-HOOKS = {
-    "session-start": ("SessionStart", "session_start.py"),
-    "post-write-docs": ("PostToolUse", "post_write.py"),
-    "stop-check": ("Stop", "stop.py"),
-}
+ARTIFACT_ERRORS = (AutodocsError, OSError, BadZipFile, tarfile.TarError, EOFError, RuntimeError,
+                   KeyError, ValueError, TypeError, AttributeError, zlib.error, subprocess.TimeoutExpired)
 
 
 def require(ok: bool, message: str) -> None:
@@ -172,48 +172,6 @@ def verify(root: Path) -> dict:
     return index
 
 
-def verify_metadata(data: bytes, version: str, location: str) -> None:
-    metadata = BytesParser().parsebytes(data, headersonly=True)
-    require(metadata.get_all("Name") == ["autodocs"] and metadata.get_all("Version") == [version],
-            f"{location}와 project.version 불일치")
-
-
-def verify_sdist(root: Path, sdist: Path) -> None:
-    version = artifact_versions.engine_version(root)
-    folder = f"autodocs-{version}"
-    require(sdist.name == f"{folder}.tar.gz", "소스 배포본 파일명과 project.version 불일치")
-    with tarfile.open(sdist, "r:gz") as archive:
-        for name in ("PKG-INFO", "pyproject.toml"):
-            entries = [m for m in archive if m.name == f"{folder}/{name}"]
-            require(len(entries) == 1 and entries[0].isfile(), f"소스 배포본 {name} 누락 또는 중복")
-            data = archive.extractfile(entries[0]).read()
-            if name == "PKG-INFO":
-                verify_metadata(data, version, name)
-            else:
-                require(data == (root / name).read_bytes(), "소스 배포본 pyproject.toml 불일치")
-
-
-def verify_wheel(root: Path, wheel: Path, index: dict) -> None:
-    version = artifact_versions.engine_version(root)
-    require(wheel.name == f"autodocs-{version}-py3-none-any.whl", "휠 파일명과 project.version 불일치")
-    with ZipFile(wheel) as z:
-        expected = f"autodocs-{version}.dist-info/METADATA"
-        require([n for n in z.namelist() if n.endswith(".dist-info/METADATA")] == [expected],
-                "휠 dist-info와 project.version 불일치")
-        verify_metadata(z.read(expected), version, "휠 METADATA")
-        require(json.loads(z.read("autodocs/guide-index.json")) == index, "휠 가이드 색인 불일치")
-        for folder, prefix, pattern in (("docs/guides", "guides/", "*.md"), ("standard", "standard/", "*"),
-                                        ("src/autodocs", "", "*.py")):
-            base = root / folder
-            files = {"autodocs/" + prefix + p.relative_to(base).as_posix(): p
-                     for p in base.rglob(pattern) if p.is_file() and p.name != ".DS_Store"}
-            if prefix:
-                actual = {p for p in z.namelist() if p.startswith("autodocs/" + prefix) and not p.endswith("/")}
-                require(actual == files.keys(), f"휠 {prefix} 누락 또는 추가 파일: {actual ^ files.keys()}")
-            for name, path in files.items():
-                require(z.read(name) == path.read_bytes(), f"휠 원본 불일치: {name}")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", type=Path, nargs="+")
@@ -225,19 +183,23 @@ def main() -> int:
         parser.error("--wheel, --sdist는 한 배포판씩 검사하세요")
     failed = False
     for root in args.roots:
+        ref = None
+        checking = "preflight"
         try:
             ref, idx = _verify(root)
             if args.upstream:
                 from tools.prepare_edition import compare
                 compare(args.upstream, root)
-            if args.wheel:
-                verify_wheel(root, args.wheel, idx)
             if args.sdist:
+                checking = f"sdist {args.sdist}"
                 verify_sdist(root, args.sdist)
+            if args.wheel:
+                checking = f"wheel {args.wheel}"
+                verify_wheel(root, args.wheel, idx)
             print(f"PASS {root} {ref.edition} {ref.version} {ref.digest} ko/en={len(idx['ko'])}")
-        except (AutodocsError, OSError, BadZipFile, tarfile.TarError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        except ARTIFACT_ERRORS as exc:
             failed = True
-            print(f"FAIL {root} {exc}")
+            print(f"FAIL {root} {ref.edition if ref else ''} {checking} {exc}")
     return int(failed)
 
 
