@@ -9,6 +9,7 @@ from autodocs import cli
 from autodocs.platform import fs, yaml_io
 
 EDITION = yaml_io.load(Path(__file__).resolve().parents[2] / "standard/manifest.yaml")["standard"]["edition"]
+OLD, NEW = "fixture-old", "fixture-new"
 MARKER = ".standard/project.yaml"
 ARGS = ["--name", "demo", "--kind", "web", "--language", "python", "--api"]
 
@@ -29,8 +30,18 @@ def tree(root):
 
 
 @pytest.fixture
-def installed(manifest, tmp_path, capsys):
-    base = shutil.copytree(manifest["_dir"], tmp_path / "standard")
+def base(manifest, tmp_path):
+    # 배포판의 실제 색인을 섞지 않고 두 시험 버전을 독립적으로 만든다.
+    root = shutil.copytree(manifest["_dir"], tmp_path / "standard", ignore=shutil.ignore_patterns("versions"))
+    entry = yaml_io.load(root / "manifest.yaml")
+    entry["standard"].pop("supported_versions", None)
+    entry["standard"]["version"] = OLD
+    yaml_io.dump(entry, root / "manifest.yaml")
+    return root
+
+
+@pytest.fixture
+def installed(base, manifest, tmp_path, capsys):
     shutil.copytree(Path(manifest["_dir"]).parent / "docs/guides", base / "guides")
     root = tmp_path / "project"
     root.mkdir()
@@ -40,9 +51,9 @@ def installed(manifest, tmp_path, capsys):
     shutil.copytree(base, old)
     old = old.rename(base / "archive")
     index = base / "versions/index.yaml"
-    yaml_io.dump({"versions": [{"edition": EDITION, "version": "0.1.0", "path": "archive"}]}, index)
+    yaml_io.dump({"versions": [{"edition": EDITION, "version": OLD, "path": "archive"}]}, index)
     entry = yaml_io.load(base / "manifest.yaml")
-    entry["standard"]["version"] = "0.2.0"
+    entry["standard"]["version"] = NEW
     entry["scan"]["skip_dirs"].append("docs")
     entry["project_profile"]["schema"]["kind"]["values"].remove("web")
     yaml_io.dump(entry, base / "manifest.yaml")
@@ -55,7 +66,7 @@ def installed(manifest, tmp_path, capsys):
 def test_exact_selection_in_all_commands(installed, capsys):
     base, root, old, current = installed
     marker = yaml_io.load(root / MARKER)
-    assert marker["standard_edition"] == EDITION and marker["standard_version"] == "0.1.0"
+    assert marker["standard_edition"] == EDITION and marker["standard_version"] == OLD
     assert len(bytes.fromhex(marker["standard_digest"])) == 32
     assert current["state"] == "compliant" and not current["findings"]
     assert run(capsys, base, root, "audit") == run(capsys, base, root, "check") == current
@@ -86,14 +97,13 @@ def test_unavailable_or_modified_standard_stops_before_scan(installed, capsys, m
         patch.setattr(fs, "scan", lambda *_: pytest.fail("scanned before resolving standard"))
         flags = ("--override", "test") if command == "check" else ()
         error = run(capsys, base, root, command, *flags, code=2)
-    assert EDITION in error and "0.1.0" in error and "--standard" in error
+    assert EDITION in error and OLD in error and "--standard" in error
     assert tree(root) == before
     target.write_bytes(content)
     assert run(capsys, base, root, "check") == current
 
 
-def test_default_digest_covers_guides_but_not_catalog_or_previous_versions(manifest, tmp_path, capsys):
-    base = shutil.copytree(manifest["_dir"], tmp_path / "standard")
+def test_default_digest_covers_guides_but_not_catalog_or_previous_versions(base, tmp_path, capsys):
     project = tmp_path / "project"
     project.mkdir()
     guide = base / "guides/guide.md"
@@ -123,13 +133,13 @@ def test_legacy_marker_is_not_rewritten(installed, capsys):
     run(capsys, base, root, "init")
     assert tree(root) == before
     old.rename(base / "moved")
-    assert "0.1.0" in run(capsys, base, root, "audit", code=2)
+    assert OLD in run(capsys, base, root, "audit", code=2)
     assert run(capsys, base / "moved", root, "check") == current
 
 
 @pytest.mark.parametrize("bad", [
-    b"\xff", b"[]", b"standard_version: []", b"standard_version: 0.1.0\nstandard_version: 0.2.0",
-    b"standard_version: 0.1.0\nstandard_edition: []", b"standard_version: 0.1.0\nstandard_digest: false",
+    b"\xff", b"[]", b"standard_version: []", b"standard_version: fixture-old\nstandard_version: fixture-new",
+    b"standard_version: fixture-old\nstandard_edition: []", b"standard_version: fixture-old\nstandard_digest: false",
 ])
 def test_invalid_marker_is_project_input_not_a_missing_standard(installed, capsys, bad):
     base, root, _, _ = installed
@@ -175,7 +185,7 @@ def test_index_rejects_ambiguous_incorrect_or_unsafe_entries(installed, capsys, 
     yaml_io.dump(index, path)
     before = tree(root)
     error = run(capsys, base, root, "check", "--override", "skip", code=2)
-    assert EDITION in error and "0.1.0" in error and "--standard" in error
+    assert EDITION in error and OLD in error and "--standard" in error
     assert tree(root) == before
 
 
@@ -227,8 +237,7 @@ def test_pinned_version_is_independent_of_unselected_rules(installed, capsys):
     assert "docs.yaml" in run(capsys, base, root, "check", code=2)
 
 
-def test_pre_split_standard_and_marker(manifest, tmp_path, capsys):
-    base = shutil.copytree(manifest["_dir"], tmp_path / "standard")
+def test_pre_split_standard_and_marker(base, tmp_path, capsys):
     old = base / "versions/old"
     shutil.copytree(base / "templates", old / "templates")
     model = yaml_io.load(base / "manifest.yaml")
@@ -249,9 +258,9 @@ def test_pre_split_standard_and_marker(manifest, tmp_path, capsys):
     original = run(capsys, old, root, "check")
     entry = yaml_io.load(base / "manifest.yaml")
     entry["standard"]["edition"] = "adaca"  # 단일 파일의 기본 배포판
-    entry["standard"]["version"] = "0.2.0"
+    entry["standard"]["version"] = NEW
     yaml_io.dump(entry, base / "manifest.yaml")
-    yaml_io.dump({"versions": [{"edition": "adaca", "version": "0.1.0", "path": "versions/old"}]},
+    yaml_io.dump({"versions": [{"edition": "adaca", "version": OLD, "path": "versions/old"}]},
                  base / "versions/index.yaml")
     assert run(capsys, base, root, "check") == original
     assert tree(root) == before

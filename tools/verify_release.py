@@ -7,8 +7,9 @@ import re
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from autodocs.features import profile
 from autodocs.features.release import validate_bundle
-from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef
+from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef, safe_path
 from autodocs.platform import standard, versions, yaml_io
 
 HOOKS = {
@@ -132,11 +133,20 @@ def _verify(root: Path) -> tuple[StandardRef, dict]:
     files = {p for pair in m["workflow"]["guides"].values() for p in pair.values()}
     require(files == {p.relative_to(root / "docs/guides").as_posix() for p in (root / "docs/guides").rglob("*.md")},
             "docs/guides: 선언과 배포 파일 불일치")
-    for key, row in versions.read_index(m, optional=True).items():
+    entries = versions.read_index(m, optional=True)
+    for key, row in entries.items():
         ref, _ = validate_bundle(versions.load_archive(m, row["path"]))
         where = f"{versions.INDEX}: {row['path']}"
         require((ref.edition, ref.version) == key, f"{where} 식별자 불일치 (기대 {key}, 실제 {(ref.edition, ref.version)})")
         require(ref.digest == row.get("digest"), f"{where} {key} SHA-256 지문 누락 또는 불일치")
+    versions.verify_support(m, entries)
+    # 배포 후보 자체가 보관본에 고정돼 있어도 일반 프로젝트 검사는 통과할 수 있다.
+    path = safe_path(root, versions.marker_path(m))
+    require(path.is_file(), f"자체 마커 누락: {path}")
+    marker = yaml_io.load(path, manifest=True)
+    for field, value in profile.pinned({}, current).items():
+        require(marker.get(field) == value, f"{path} — 자체 마커 {field} 불일치 (기대 {value})")
+    profile.from_dict(m, marker)
     return current, index
 
 

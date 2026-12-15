@@ -132,6 +132,17 @@ def validate(m: dict, *, sources: dict[str, str] | None = None) -> None:
         if not isinstance(value, str) or not value or value.strip() != value:
             errs.append(f"standard.{field} 에 비어 있지 않은 문자열을 지정하세요")
 
+    supported = m["standard"].get("supported_versions", {})
+    if not isinstance(supported, dict):
+        errs.append("standard.supported_versions는 이전 버전과 SHA-256 지문의 매핑입니다")
+    else:
+        for version, digest in supported.items():
+            if (not isinstance(version, str) or not version or version.strip() != version
+                    or version == m["standard"].get("version")):
+                errs.append(f"standard.supported_versions에 기본판과 다른 이전 버전을 지정하세요: {version!r}")
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                errs.append(f"standard.supported_versions[{version!r}]의 SHA-256 지문이 올바르지 않습니다")
+
     schema = _validate_profile(m["project_profile"].get("schema"), errs)
 
     # scan

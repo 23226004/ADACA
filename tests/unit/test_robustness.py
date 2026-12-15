@@ -66,12 +66,13 @@ def test_adopt_plan_excludes_non_layer_dirs(manifest, profile, tmp_path):
 
 
 # --- 14. 잘못된 project.yaml → finding, 크래시 아님 -----------------------------
-@pytest.mark.parametrize("body", ["name: [1, 2]\nkind: web\nlanguage: python\nstandard_version: '0.1.0'\n",
-                                  "name: x\nkind: web\nlanguage: python\nstandard_version: '0.1.0'\nhas_api: 'no'\n",
-                                  "name: x\nkind: web\nlanguage: python\nstandard_version: '0.1.0'\nlayout_preset: nope\n",
+@pytest.mark.parametrize("body", ["name: [1, 2]\nkind: web\nlanguage: python\nstandard_version: '{version}'\n",
+                                  "name: x\nkind: web\nlanguage: python\nstandard_version: '{version}'\nhas_api: 'no'\n",
+                                  "name: x\nkind: web\nlanguage: python\nstandard_version: '{version}'\nlayout_preset: nope\n",
                                   "name: x\n  bad: [yaml\n", "- just\n- a list\n"])
 def test_bad_project_yaml_is_a_finding(manifest, tmp_path, body):
     (tmp_path / ".standard").mkdir()
+    body = body.format(version=manifest["standard"]["version"])
     (tmp_path / ".standard/project.yaml").write_text(body, encoding="utf-8")
     rep = audit.run(manifest, tmp_path)
     assert rep.state == State.PARTIAL and any(f.check_id == "C00" for f in rep.findings)
@@ -119,13 +120,13 @@ def test_unknown_preset_is_profile_error(manifest):
     from autodocs.features import profile as pm
     with pytest.raises(ProfileInvalid):
         pm.from_dict(manifest, {"name": "x", "kind": "cli", "language": "python",
-                                "standard_version": "0.1.0", "layout_preset": "does-not-exist"})
+                                "standard_version": manifest["standard"]["version"], "layout_preset": "does-not-exist"})
 
 
 def test_non_ascii_name_is_profile_error_for_package_preset(manifest, tmp_path):
     from autodocs.features import profile as pm
     prof = pm.from_dict(manifest, {"name": "법원산타", "kind": "cli", "language": "python",
-                                   "standard_version": "0.1.0", "layout_preset": "python-package"})
+                                   "standard_version": manifest["standard"]["version"], "layout_preset": "python-package"})
     with pytest.raises(ProfileInvalid):
         init.run(manifest, tmp_path, prof)
 

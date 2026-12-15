@@ -1,0 +1,27 @@
+# -----------------------------------------------------------------------------
+# 6. 앱 어댑터 (얇은 층). 규칙 본문은 이 manifest 와 docs/context 에만 둔다.
+# -----------------------------------------------------------------------------
+claude:
+  kind: claude-code-plugin
+  status: available
+  plugin: autodocs
+  marketplace: adaca
+  repository: 23226004/ADACA
+  workflow: workflow.completion
+  pointer_file: CLAUDE.md
+  plugin_root: "."                   # 저장소 루트가 플러그인 루트 (.claude-plugin/, commands/, skills/, hooks/, bin/)
+  provides:
+    - commands: [std-init, std-adopt, std-audit, std-check]
+    - skills: [standard-workflow]
+    - hooks: [session-start, post-write-docs, stop-check]   # SessionStart 주입 · docs/*.md 조언 · Stop 1회 알림
+codex:
+  kind: agents-md+skill
+  workflow: workflow.completion
+  pointer_file: AGENTS.md
+  status: available
+  provides:
+    - skills: [adaca-workflow]
+gemini:
+  kind: gemini-extension
+  pointer_file: GEMINI.md
+  status: planned

@@ -16,6 +16,9 @@ def base(manifest, tmp_path):
 
 
 def test_load_each_section_once(base, monkeypatch):
+    entry = yaml_io.load(base / "manifest.yaml")
+    entry["standard"]["version"] = "split-test"
+    yaml_io.dump(entry, base / "manifest.yaml")
     calls = []
     read = standard.load
 
@@ -28,9 +31,28 @@ def test_load_each_section_once(base, monkeypatch):
     keys = {"docs", "structure", "workflow", "adapters", "compliance"}
     assert set(model) == keys | {"standard", "project_profile", "scan", "_dir"}
     assert len(calls) == 6 and set(calls) == {"manifest.yaml"} | {f"sections/{k}.yaml" for k in keys}
-    assert model["standard"]["version"] == "0.1.0"
+    assert model["standard"]["version"] == "split-test"
     assert "README.md" not in model["structure"]["top_level"]
     assert all("dir" not in layer for layer in model["structure"]["layers"])
+
+
+@pytest.mark.parametrize("bad", [None, [], {"": "a" * 64}, {"old": 42}, {"old": "bad"}, {"old": "A" * 64}])
+def test_invalid_support_declaration(base, bad):
+    path = base / "manifest.yaml"
+    entry = yaml_io.load(path)
+    entry["standard"]["supported_versions"] = bad
+    yaml_io.dump(entry, path)
+    with pytest.raises(ManifestInvalid, match="supported_versions"):
+        standard.load_manifest(base)
+
+
+def test_default_cannot_be_its_own_archive(base):
+    path = base / "manifest.yaml"
+    entry = yaml_io.load(path)
+    entry["standard"]["supported_versions"] = {entry["standard"]["version"]: "a" * 64}
+    yaml_io.dump(entry, path)
+    with pytest.raises(ManifestInvalid, match="supported_versions"):
+        standard.load_manifest(base)
 
 
 @pytest.mark.parametrize("change", [

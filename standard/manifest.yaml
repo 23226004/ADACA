@@ -12,7 +12,10 @@ sections:
 standard:
   name: AI Harness Engineering Standard
   edition: adaca
-  version: 0.1.0
+  version: 0.2.0
+  # 같은 배포판에서 지원을 약속한 이전 판의 원본 지문. 색인은 실제 파일에서 생성한다.
+  supported_versions:
+    "0.1.0": 24b58d1eb6e36431b0ffc47f63858f5752296bd0791b36d15f1f6c669c155907
   source_docs:                        # 근거 문서 (사람용)
     - ref/업무 표준화 제안서 초안 (1).md
     - ref/AI_Harness_Engineering_Documentation_Standard.md
