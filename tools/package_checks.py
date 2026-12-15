@@ -80,12 +80,17 @@ def _wheel_metadata(root: Path, index: dict, info: str) -> dict[str, bytes]:
     }
 
 
-def verify_wheel(root: Path, wheel: Path, index: dict, *, files=None) -> None:
+def verify_wheel(root: Path, wheel: Path, index: dict, *, files=None,
+                 legacy=False) -> dict[str, tuple[str, str]]:
     version = engine_version(root)
     _require(wheel.name == f"autodocs-{version}-py3-none-any.whl", "휠 파일명과 project.version 불일치")
     info = f"autodocs-{version}.dist-info/"
     record = info + "RECORD"
     extras = _wheel_metadata(root, index, info)
+    if legacy:
+        _require(version == "0.1.0" and files is not None and not index, "구형 휠 형식 오류")
+        del extras["autodocs/guide-index.json"]
+    payload = {}
     expected = release_files.wheel_files(release_files.source_files(root, files))
     rows = io.StringIO()
     writer = csv.writer(rows, lineterminator="\n")
@@ -107,9 +112,11 @@ def verify_wheel(root: Path, wheel: Path, index: dict, *, files=None) -> None:
                      f"휠 원본 불일치: {name}")
             digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
             writer.writerow([name, "sha256=" + digest, len(data)])
+            payload[name] = ("100755" if mode & 0o111 else "100644", hashlib.sha256(data).hexdigest())
         missing = (expected.keys() | extras.keys() | {record}) - set(archive.namelist())
         _require(not missing, f"휠 누락: {sorted(missing)}")
         writer.writerow([record, "", ""])
         data = rows.getvalue().encode("utf-8")
         _require(archive.getinfo(record).file_size == len(data) and archive.read(record) == data,
                  "휠 RECORD 불일치")
+    return payload

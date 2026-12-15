@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 
 from autodocs.platform import yaml_io
 from tools import artifact_versions as artifacts
-from tools.verify_release import ARTIFACT_ERRORS, require, verify, verify_wheel
+from tools import install_paths, release_files
+from tools.verify_release import ARTIFACT_ERRORS, require, verify
 
 
 def run(*cmd, cwd: Path, env: dict) -> str:
@@ -70,14 +71,24 @@ def installer_trial(work, new, python, env):
     print(f"PASS install.sh Python {actual} supported={supported} registration=stub")
 
 
-def wheel_trials(tmp, old, new, expected, env, channel):
+def check_paths(root, plan, target, stage, failures):
+    errors = install_paths.inspect(root, plan, target, stage)
+    failures.extend(errors)
+    if not errors:
+        print(f"PASS {target}/{stage} files={len(plan.files)} absent={len(plan.absent)}")
+    return not errors
+
+
+def wheel_trials(tmp, old, new, expected, env, history, inventory, guide_index):
     wheels = {}
     for src in (old, new):
         dist = tmp / ("wheel-" + src.name)
         run(sys.executable, "-m", "hatchling", "build", "-t", "wheel", "-d", dist, cwd=src, env=env)
         wheels[src], = dist.glob("*.whl")
-    verify_wheel(new, wheels[new], verify(new, channel=channel))
-    results = []
+    before_plan = install_paths.previous_wheel(old, wheels[old], history)
+    current = install_paths.wheel_plan(new, wheels[new], files=inventory, index=guide_index)
+    plan = install_paths.after_update(before_plan, current)
+    results, failures = [], []
     for mode in ("upgrade", "fresh"):
         venv = tmp / mode
         run(sys.executable, "-m", "venv", venv, cwd=tmp, env=env)
@@ -85,9 +96,18 @@ def wheel_trials(tmp, old, new, expected, env, channel):
         py = scripts / ("python.exe" if os.name == "nt" else "python")
         cli = scripts / ("autodocs.exe" if os.name == "nt" else "autodocs")
         run("uv", "pip", "install", "--offline", "--python", py, "pyyaml", cwd=tmp, env=env)
+        site = Path(run(py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))",
+                        cwd=tmp, env=env)).resolve()
+        require(site.is_relative_to(venv.resolve()), "격리 휠 설치 경로 불일치")
         legacy = tmp / "legacy"
         for index, src in enumerate((old, new, new) if mode == "upgrade" else (new,)):
             run(py, "-m", "pip", "install", "--no-index", "--no-deps", "--upgrade", wheels[src], cwd=tmp, env=env)
+            if src == old:
+                require(check_paths(site, before_plan, "wheel", "previous", failures), " / ".join(failures))
+            else:
+                stage = "fresh" if mode == "fresh" else ("upgrade" if index == 1 else "retry")
+                if not check_paths(site, plan, "wheel", stage, failures):
+                    continue
             version = run(py, "-c", "import autodocs; print(autodocs.__version__)", cwd=tmp, env=env)
             require(version == artifacts.engine_version(src), f"{mode}: 설치된 엔진 {version} 불일치")
             if src == old:
@@ -101,6 +121,7 @@ def wheel_trials(tmp, old, new, expected, env, channel):
                                             cwd=legacy, env=env))
                     require(report["state"] == "compliant" and report["ok"], "이전 표준 복구 실패")
                     require(files(legacy) == before, "이전 프로젝트 복구 중 파일 변경")
+    require(not failures, " / ".join(failures))
     require(results[0] == results[1] == results[2], "휠 갱신·재시도·신규 설치 조회 불일치")
 
 
@@ -108,7 +129,7 @@ def files(root):
     return {f.relative_to(root): f.read_bytes() for f in root.rglob("*") if f.is_file()}
 
 
-def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env):
+def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env, history, inventory):
     """Git 마켓플레이스의 설치 캐시를 검사한다. 로컬 폴더 직접 로딩을 허용하지 않는다."""
     store = tmp / "store.git"
     alias = "https://example.invalid/isolated/autodocs.git"
@@ -127,7 +148,9 @@ def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env
     market = expected["standard_edition"]
     plugin = "autodocs@" + market
     version = artifacts.plugin_version(new)
-    results = []
+    before_plan, plan = install_paths.plugin_plan(old, new, history, inventory)
+    results, failures = [], []
+    target = f"plugin/{scope}"
     for mode in ("upgrade", "fresh"):
         home = tmp / ("claude-" + mode)
         project = home / "project"
@@ -147,21 +170,23 @@ def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env
             path = Path(row["installPath"]).resolve()
             require(path.is_relative_to(home) and row["enabled"] and not row.get("readFromFolder"),
                     "격리된 Git 설치 캐시가 필요합니다")
-            require(row["version"] == wanted == artifacts.plugin_version(path), f"플러그인 갱신 누락: {row['version']}")
+            require(row["version"] == wanted, f"플러그인 갱신 누락: {row['version']}")
             return path
 
         claude("marketplace", "add", alias, "--scope", scope)
         claude("install", plugin, "--scope", scope)
         if mode == "upgrade":
-            installed(artifacts.plugin_version(old), previous)
+            initial = installed(artifacts.plugin_version(old), previous)
+            require(check_paths(initial, before_plan, target, "previous", failures), " / ".join(failures))
             git("-C", store, "update-ref", ref, candidate)
         for step in range(2 if mode == "upgrade" else 1):
             if mode == "upgrade":
                 claude("marketplace", "update", market)
                 claude("update", plugin, "--scope", scope, "--json")
             path = installed(version, candidate)
-            require(artifacts.snapshot(path, candidate)["plugin"] == artifacts.snapshot(new, candidate)["plugin"],
-                    "플러그인 설치 내용 불일치")
+            stage = "fresh" if mode == "fresh" else ("upgrade" if step == 0 else "retry")
+            if not check_paths(path, plan, target, stage, failures):
+                continue
             launcher = path / "bin/autodocs"
             direct = [launcher] if os.name == "posix" else [sys.executable, launcher]
             view = probe(direct, "claude", expected, home / f"probe-{step}", profile)
@@ -169,6 +194,7 @@ def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env
                               home / f"shell-{step}", profile)
             require(view == via_shell, "플러그인 진입점 조회 불일치")
             results.append(view)
+    require(not failures, " / ".join(failures))
     require(results[0] == results[1] == results[2], "플러그인 갱신·재시도·신규 설치 조회 불일치")
 
 
@@ -181,7 +207,11 @@ def main():
     parser.add_argument("--candidate", default="HEAD", help="검사할 커밋 (작업 폴더 변경 제외)")
     parser.add_argument("--scope", choices=("user", "project"), default="user")
     parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
+    parser.add_argument("--from-engine", help="건너뛰기 갱신의 공급 확인된 이전 엔진 SHA")
+    parser.add_argument("--from-plugin", help="건너뛰기 갱신의 공급 확인된 이전 플러그인 SHA")
     args = parser.parse_args()
+    if (args.from_engine and args.channel == "plugin") or (args.from_plugin and args.channel == "engine"):
+        parser.error("출발 커밋은 검사하는 채널에만 지정하세요")
     repo = Path.cwd()
     env = {k: v for k, v in os.environ.items() if k not in
            ("VIRTUAL_ENV", "PYTHONPATH", "AUTODOCS_STANDARD_DIR", "AUTODOCS_STRICT", "PYTHONHOME")}
@@ -198,16 +228,29 @@ def main():
         prior = artifacts.receipt(new)
         history = artifacts.trusted_history(repo, prior, candidate, previous, plugin_commit,
                                             approvals=args.supply_approvals)
-        verify(new, history=history, channel=args.channel)
+        inventory = release_files.inventory(new)
+        index = verify(new, files=inventory, history=history, channel=args.channel)
+        # Keep version comparisons tied to the latest delivered heads even for a skip upgrade.
+        if args.from_engine is not None:
+            history["engine"] = install_paths.origin(repo, args.supply_approvals, "engine",
+                                                     args.from_engine, previous)
+            old = tmp / "engine-start"
+            previous = artifacts.export_commit(repo, args.from_engine, old)
+        if args.from_plugin is not None:
+            history["plugin"] = install_paths.origin(repo, args.supply_approvals, "plugin",
+                                                     args.from_plugin, plugin_commit)
+            plugin_old = tmp / "plugin-start"
+            plugin_commit = artifacts.export_commit(repo, args.from_plugin, plugin_old)
         marker = yaml_io.load(new / ".standard/project.yaml")
         for i, python in enumerate(args.installer_python or [sys.executable]):
             installer_trial(tmp / f"installer-{i}", new, python, env)
         if args.channel in ("engine", "both"):
             if args.channel == "engine":
                 env["AUTODOCS_ENGINE_ONLY"] = "1"
-            wheel_trials(tmp, old, new, marker, env, args.channel)
+            wheel_trials(tmp, old, new, marker, env, history["engine"], inventory, index)
         if args.channel in ("plugin", "both"):
-            plugin_trials(tmp, repo, plugin_commit, candidate, plugin_old, new, marker, args.scope, env)
+            plugin_trials(tmp, repo, plugin_commit, candidate, plugin_old, new, marker, args.scope, env,
+                          history["plugin"], inventory)
         print(f"PASS {marker['standard_edition']} {previous}/{plugin_commit} -> {candidate} "
               f"scope={args.scope} channel={args.channel} upgrade/retry/fresh")
 

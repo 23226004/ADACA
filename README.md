@@ -130,6 +130,27 @@ python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOU
 
 When supply history changes, review the generated receipt, update and commit `tools/release-baseline.json` before testing, and retain the original records. Repeat `--installer-python <absolute-path>` to exercise the shell installer using a registration stub. Supported interpreters need PyYAML. Real plugin upgrades use a separate local Git marketplace.
 
+<a id="installation-paths"></a>
+#### 설치 경로 확인 / Checking installed paths
+
+[설치 검사](tools/check_upgrade.py)는 격리된 설치에서 갱신 직후(`upgrade`), 한 번 더 갱신한 직후(`retry`), 별도 신규 설치(`fresh`)를 각각 후보와 대조한다. 경로별 누락·잔존·내용·실행 권한과 플러그인의 설치 설정을 확인한다. 휠은 설치된 패키지의 소유 경로도 확인한다. 삭제한 모듈이 남으면 승격을 멈춘다. 캐시를 지워 시험을 통과시키지 말고 변경된 단위의 버전을 올린 후보로 다시 검증한다.
+
+The [upgrade check](tools/check_upgrade.py) compares each upgrade, retry and fresh installation against the candidate. It checks missing or stale paths, contents, executable modes, plugin settings and wheel package ownership. If a deleted module remains, hold promotion. Preserve the cache evidence and retest a higher version of the affected unit.
+
+검증한 후보의 파일 선택 규칙이 있는 체크아웃에서 실행한다. 버전을 건너뛰는 경우에도 `PREVIOUS`와 `PREVIOUS_PLUGIN`은 최신 공급 커밋을 유지한다. 아래 선택 인수에는 동일한 [승인 원장](#supply-history)에서 해당 단위의 공급이 확인된 더 이른 커밋의 전체 SHA를 지정한다. 한쪽만 건너뛰면 다른 쪽의 `--from-*`은 생략한다. 사용자·프로젝트 범위를 모두 확인한다.
+
+Run in the trusted checkout containing the candidate selection rules. For a skip upgrade, keep both latest delivery references unchanged. Set each optional starting SHA to an earlier confirmed delivery in the same [ledger](#supply-history). Omit the corresponding `--from-*` for a unit starting at its latest delivery. Run both scopes.
+
+```sh
+COMMIT=$(git rev-parse --verify HEAD)
+for SCOPE in user project; do
+  python -m tools.check_upgrade --candidate "$COMMIT" --scope "$SCOPE" \
+    --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" \
+    --supply-approvals "$APPROVALS" --from-engine "$START_ENGINE" \
+    --from-plugin "$START_PLUGIN" || exit 1
+done
+```
+
 #### 배포 후보 만들기와 재검증 / Building and rechecking a release candidate
 
 아래 HEAD가 승인된 커밋인지 확인한다. 위의 두 설치 범위 검사도 같은 커밋으로 실행한다. 새 출력 경로를 사용한다.
