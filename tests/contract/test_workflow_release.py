@@ -11,7 +11,7 @@ import pytest
 from autodocs.features import workflow
 from autodocs.foundation import ManifestInvalid
 from autodocs.platform import guides, standard, versions, yaml_io
-from tools import verify_release as release
+from tools import prepare_edition, verify_release as release
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -124,6 +124,8 @@ def test_source_and_archived_guides_have_same_identity(release_root, tmp_path):
     ("README.md", "claude plugin install autodocs@", "claude plugin install bad@"),
     ("README.md", '"enabledPlugins": { "autodocs@', '"enabledPlugins": { "bad@'),
     ("README.md", "claude plugin marketplace add ", "claude plugin marketplace add wrong/target "),
+    ("README.md", "AI Harness Engineering Standard v", "AI Harness Engineering Standard vstale-"),
+    ("README.md", "이 프로젝트는 자신이 정의한 AI Harness", "이전 프로젝트가 사용한 AI Harness"),
 ])
 def test_only_changed_distribution_fails(release_root, name, old, new, monkeypatch, capsys):
     file, = release_root.glob(name)
@@ -132,3 +134,33 @@ def test_only_changed_distribution_fails(release_root, name, old, new, monkeypat
     assert release.main() == 1
     output = capsys.readouterr().out
     assert f"FAIL {release_root}" in output and f"PASS {ROOT}" in output
+
+
+def test_marketplace_identity_cannot_drift_from_edition(release_root):
+    model = standard.load_manifest(release_root / "standard")
+    model["standard"]["edition"] = "other-edition"
+    with pytest.raises(ManifestInvalid, match="marketplace"):
+        release.verify_adapters(release_root, model)
+
+
+def test_edition_readme_preserves_history_and_installation_settings():
+    edition_readme = prepare_edition.edition_readme
+    settings = 'claude plugin install autodocs@team --scope project\n'
+    history = '## 문서 안내\n\n- 초기 도입 AI Harness Engineering Standard v0.1.0\n'
+    old = settings + history + '이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.1.0 을 스스로 따른다.\n'
+    text = edition_readme(old, "team", "fixture-new")
+    assert text.startswith(settings) and history in text
+    assert release.readme_version(text).group(1) == "fixture-new"
+    assert "team" in text and "--standard" in text
+    assert edition_readme(text, "team", "fixture-new") == text
+    assert edition_readme(text, "team", "next") == edition_readme(old, "team", "next")
+    with pytest.raises(ManifestInvalid, match="README.md"):
+        edition_readme(old + old, "team", "next")
+
+
+def test_downstream_cannot_inherit_another_editions_archive(release_root):
+    base = release_root / "standard"
+    row = dict(edition="foreign", version="legacy", path="versions/legacy")
+    yaml_io.dump({"versions": [row]}, base / versions.INDEX)
+    with pytest.raises(ManifestInvalid, match="다른 배포판"):
+        prepare_edition.compare(ROOT, release_root)

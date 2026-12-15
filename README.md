@@ -138,6 +138,8 @@ python -m tools.prepare_edition ../downstream ../candidate --edition <edition>
 python -m tools.verify_release ../candidate --upstream .
 ```
 
+파생판을 준비할 때는 기존 저장소의 README에 있는 설치 명령과 팀 설정을 유지하고, 현재 표준 표기와 복구 안내를 갱신한다. 배포판 이름은 Claude 마켓플레이스 이름과 일치해야 한다. 이전 판의 채택 근거는 해당 저장소의 마커·매니페스트·Git 이력에서 확인한다. 배포판과 지문이 없는 과거 자료는 원본 커밋에서 복구하고 다른 배포판의 색인을 복제하지 않는다.
+
 ### 프로젝트가 채택한 표준으로 검사하기
 
 `init`과 `adopt`는 새 프로젝트 마커에 배포판(`standard_edition`), 버전(`standard_version`), SHA-256 지문(`standard_digest`)을 기록한다. 이후 `init`, `adopt`, `audit`, `check`, `workflow`와 훅은 마커가 지정한 표준을 사용한다. 이전 마커는 그대로 유지한다. 지문이 없는 마커는 최초 채택 당시의 파일 내용까지 확인할 수 없다.
