@@ -39,11 +39,11 @@ def _mode(path: Path) -> int:
     return 0o755 if path.stat().st_mode & 0o111 else 0o644
 
 
-def verify_sdist(root: Path, sdist: Path) -> dict[str, bytes]:
+def verify_sdist(root: Path, sdist: Path, *, files=None) -> dict[str, bytes]:
     """Return only validated regular-file bytes, suitable for a Git-free rebuild."""
     folder = f"autodocs-{engine_version(root)}"
     _require(sdist.name == folder + ".tar.gz", "소스 배포본 파일명과 project.version 불일치")
-    expected = release_files.source_files(root)
+    expected = release_files.source_files(root, files)
     metadata = _metadata(SdistBuilder(str(root.resolve())))
     seen, contents = set(), {}
     with tarfile.open(sdist, "r:gz") as archive:
@@ -80,13 +80,13 @@ def _wheel_metadata(root: Path, index: dict, info: str) -> dict[str, bytes]:
     }
 
 
-def verify_wheel(root: Path, wheel: Path, index: dict) -> None:
+def verify_wheel(root: Path, wheel: Path, index: dict, *, files=None) -> None:
     version = engine_version(root)
     _require(wheel.name == f"autodocs-{version}-py3-none-any.whl", "휠 파일명과 project.version 불일치")
     info = f"autodocs-{version}.dist-info/"
     record = info + "RECORD"
     extras = _wheel_metadata(root, index, info)
-    expected = release_files.wheel_files(release_files.source_files(root))
+    expected = release_files.wheel_files(release_files.source_files(root, files))
     rows = io.StringIO()
     writer = csv.writer(rows, lineterminator="\n")
     seen = set()

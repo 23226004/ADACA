@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import re
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,7 +16,10 @@ else:
 
 from autodocs.foundation import ManifestInvalid
 
-BASELINE = "tools/release-baseline.json"
+from tools import release_files
+
+BASELINE = release_files.BASELINE
+UNITS = ("engine", "plugin")
 PLUGIN = ".claude-plugin/plugin.json"
 MARKET = ".claude-plugin/marketplace.json"
 SHARED = ("src/autodocs", "standard", "docs/guides")
@@ -71,7 +72,7 @@ def _digest(root: Path, folders: tuple[str, ...], metadata: dict) -> str:
     return hasher.hexdigest()
 
 
-def snapshot(root: Path, commit: str) -> dict:
+def _legacy(root: Path, commit: str) -> dict:
     """마켓플레이스는 구버전 단일 매니페스트에도 있는 배포판 식별자다."""
     market = _json(root / MARKET)
     entry, = market["plugins"]
@@ -99,55 +100,217 @@ def snapshot(root: Path, commit: str) -> dict:
     }
 
 
+def _git(repo: Path, *args: str, data: bytes = b"") -> bytes:
+    result = subprocess.run(["git", "--no-replace-objects", "-C", repo, *args],
+                            input=data, capture_output=True, timeout=60)
+    if result.returncode:
+        raise ManifestInvalid(f"직전 배포 Git {args[0]} 오류")
+    return result.stdout
+
+
 def export_commit(repo: Path, ref: str, out: Path) -> str:
-    """Git 작업 폴더의 미커밋 파일을 제외하고 지정한 커밋만 새 경로에 추출한다."""
-    git = ["git", "-C", str(repo)]
-    commit = subprocess.check_output([*git, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
-                                     text=True).strip()
-    archive = subprocess.check_output([*git, "archive", "--format=tar", commit])
+    """Export exact Git blobs and modes, including for pre-inventory installations."""
+    commit = _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
     out.mkdir()
-    with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-        for member in files:
-            if member.isfile():
-                dest = out / member.name
-                if not dest.resolve().is_relative_to(out.resolve()):
-                    raise ManifestInvalid(f"Git 경로 오류: {member.name}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(files.extractfile(member).read())
+    entries = []
+    for row in _git(repo, "ls-tree", "-rz", commit).split(b"\0"):
+        if not row:
+            continue
+        meta, path = row.split(b"\t", 1)
+        mode, kind, oid = meta.split()
+        if kind != b"blob" or mode not in (b"100644", b"100755"):
+            raise ManifestInvalid(f"직전 배포 일반 파일 아님: {path!r}")
+        # Historical trees contain decomposed filenames outside the release inventory.
+        name = path.decode()
+        if "\\" in name or ":" in name or any(p in ("", ".", "..") for p in name.split("/")):
+            raise ManifestInvalid(f"Git 경로 오류: {name!r}")
+        entries.append((name, mode, oid))
+    data = _git(repo, "cat-file", "--batch", data=b"".join(oid + b"\n" for _, _, oid in entries))
+    offset = 0
+    for name, mode, oid in entries:
+        end = data.index(b"\n", offset)
+        actual, kind, size = data[offset:end].split()
+        offset = end + 1
+        end = offset + int(size)
+        if oid != actual or kind != b"blob" or data[end:end + 1] != b"\n":
+            raise ManifestInvalid(f"Git blob 불일치: {name}")
+        dest = out / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("xb") as f:
+            f.write(data[offset:end])
+        dest.chmod(int(mode[-3:], 8))
+        offset = end + 1
     return commit
 
 
-def historical(repo: Path, ref: str) -> dict:
+def _identity(root: Path) -> dict:
+    market = _json(root / MARKET)
+    item, = market["plugins"]
+    return {"edition": market["name"], "repository": item["repository"]}
+
+
+def projection(root: Path, files: dict, unit: str) -> tuple[list, dict]:
+    """Use the same rows for diagnostics and hashing. Commit IDs are evidence only."""
+    if unit not in UNITS:
+        raise ManifestInvalid(f"알 수 없는 설치 단위: {unit}")
+    rows = [[path, meta["mode"], meta["sha256"]] for path, meta in sorted(files.items())
+            if meta["role"] == "both" or (unit == "engine" and meta["role"] == "engine")]
+    fields = {}
+    if unit == "plugin":
+        project = _toml(root / "pyproject.toml")["project"]
+        fields = {k: project[k] for k in ("version", "requires-python", "dependencies")}
+    return rows, fields
+
+
+def fingerprint(identity: dict, unit: str, rows: list, fields: dict) -> str:
+    payload = ["v2", identity["repository"], identity["edition"], unit, rows, fields]
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def snapshot(root: Path, commit: str, files: dict | None = None) -> dict:
+    if files is None:
+        files = release_files.inventory(root)
+    record = _identity(root)
+    for unit, version in (("engine", engine_version(root)), ("plugin", plugin_version(root))):
+        value = fingerprint(record, unit, *projection(root, files, unit))
+        record[unit] = {"format": "v2", "commit": commit, "version": version, "sha256": value}
+    return record
+
+
+def _unit(record, unit):
+    """Read the original untagged receipt without changing its stored bytes."""
+    if not isinstance(record, dict) or not isinstance(record.get(unit), dict):
+        raise ManifestInvalid(f"{BASELINE}: {unit} 기록 누락")
+    old = record[unit]
+    if "commit" in record:
+        if set(old) != {"version", "sha256"}:
+            raise ManifestInvalid(f"{BASELINE}: 구형 {unit} 형식 오류")
+        old = dict(old, commit=record["commit"], format="v1")
+    if (set(old) != {"commit", "version", "format", "sha256"} or old["format"] not in ("v1", "v2")
+            or not isinstance(old["commit"], str) or not re.fullmatch("[0-9a-f]{40}", old["commit"])
+            or not isinstance(old["sha256"], str) or not re.fullmatch("[0-9a-f]{64}", old["sha256"])):
+        raise ManifestInvalid(f"{BASELINE}: {unit} 커밋·형식 또는 지문 오류")
+    _version(old["version"], f"{BASELINE}: {unit}")
+    return old
+
+
+def receipt(root: Path) -> dict:
+    prior = _json(release_files.regular(root, BASELINE))
+    identity = _identity(root)
+    if not isinstance(prior, dict) or set(prior) not in (set(identity) | set(UNITS),
+                                                       set(identity) | set(UNITS) | {"commit"}):
+        raise ManifestInvalid(f"{BASELINE}: 공급 기록 형식 오류")
+    for key, value in identity.items():
+        if prior[key] != value:
+            raise ManifestInvalid(f"{BASELINE}: {key} 불일치")
+    for unit in UNITS:
+        _unit(prior, unit)
+    return prior
+
+
+def historical(repo: Path, ref: str, plugin_ref: str | None = None) -> dict:
+    """Generate a receipt from explicitly selected supply commits, never from the candidate."""
     with TemporaryDirectory() as tmp:
-        out = Path(tmp) / "previous"
-        commit = export_commit(repo, ref, out)
-        return snapshot(out, commit)
+        records = []
+        for i, revision in enumerate(dict.fromkeys([ref, plugin_ref or ref])):
+            root = Path(tmp) / str(i)
+            commit = export_commit(repo, revision, root)
+            record = (snapshot(root, commit) if (root / "tools/release_files.py").is_file()
+                      else _legacy(root, commit))
+            records.append(record)
+        first, last = records[0], records[-1]
+        if len(records) == 1:
+            return first
+        if any(first[k] != last[k] for k in ("edition", "repository")):
+            raise ManifestInvalid("채널 간 배포판 불일치")
+        return {"edition": first["edition"], "repository": first["repository"],
+                "engine": _unit(first, "engine"), "plugin": _unit(last, "plugin")}
 
 
-def verify(root: Path) -> None:
+def _difference(before, after) -> str:
+    old, new = ({path: (mode, digest) for path, mode, digest in p[0]} for p in (before, after))
+    changed = []
+    for path in sorted(old.keys() | new.keys()):
+        if old.get(path) == new.get(path):
+            continue
+        if path not in old:
+            reason = "추가"
+        elif path not in new:
+            reason = "삭제"
+        elif old[path][0] != new[path][0]:
+            reason = f"모드 {old[path][0]} → {new[path][0]}"
+        else:
+            reason = "내용"
+        changed.append(f"{path} ({reason})")
+    changed.extend(f"pyproject.toml ({key})" for key in after[1] if before[1].get(key) != after[1][key])
+    return ", ".join(changed)
+
+
+def trusted_history(repo: Path, prior: dict, candidate: str, previous: str, plugin_previous: str | None):
+    """The caller supplies independently approved, full commit IDs for both channels."""
+    result = {}
+    with TemporaryDirectory() as tmp:
+        exported = {}
+        for unit, ref in zip(UNITS, (previous, plugin_previous if plugin_previous is not None else previous)):
+            old = _unit(prior, unit)
+            if not ref or not re.fullmatch("[0-9a-f]{40}", ref) or ref == candidate or ref != old["commit"]:
+                raise ManifestInvalid(f"{BASELINE}: {unit} 직전 배포 커밋과 기록 불일치 또는 자기 참조")
+            if ref not in exported:
+                src = Path(tmp) / ref
+                if export_commit(repo, ref, src) != ref:
+                    raise ManifestInvalid(f"{unit}: 직전 커밋 SHA 불일치")
+                identity = _identity(src)
+                if any(prior[k] != identity[k] for k in identity):
+                    raise ManifestInvalid(f"{unit}: 직전 배포판 불일치")
+                files = release_files.inventory(src) if (src / "tools/release_files.py").is_file() else None
+                exported[ref] = src, files
+            src, files = exported[ref]
+            if old["format"] == "v1":
+                if _unit(_legacy(src, ref), unit) != old:
+                    raise ManifestInvalid(f"{BASELINE}: {unit} 구형 기록 불일치")
+            if files is None:
+                if old["format"] != "v1":
+                    raise ManifestInvalid(f"{BASELINE}: {unit} v2 입력 복원 불가")
+                result[unit] = None
+                continue
+            expected = snapshot(src, ref, files)[unit]
+            if old["format"] == "v2" and expected != old:
+                raise ManifestInvalid(f"{BASELINE}: {unit} v2 기록 불일치")
+            result[unit] = projection(src, files, unit)
+    return result
+
+
+def verify(root: Path, files: dict | None = None, *, history=None, channel="both") -> None:
+    if channel not in (*UNITS, "both"):
+        raise ManifestInvalid("배포 채널 오류")
     if not (root / "src/autodocs/__init__.py").is_file():
         raise ManifestInvalid("src/autodocs/__init__.py: 엔진 버전 조회 모듈 누락")
     locked = _toml(root / "uv.lock").get("package", [])
     if [row.get("version") for row in locked if row.get("name") == "autodocs"] != [engine_version(root)]:
         raise ManifestInvalid("uv.lock: autodocs와 pyproject.toml 버전 불일치")
-    if not (root / BASELINE).is_file():
-        raise ManifestInvalid(f"{BASELINE}: 직전 배포 기록이 필요합니다")
-    prior = _json(root / BASELINE)
-    if not re.fullmatch("[0-9a-f]{40}", prior.get("commit", "")):
-        raise ManifestInvalid(f"{BASELINE}: 직전 커밋 오류")
-    current = snapshot(root, prior["commit"])
-    for key in ("edition", "repository"):
-        if current[key] != prior.get(key):
-            raise ManifestInvalid(f"{BASELINE}: {key} 불일치")
-    for unit in ("engine", "plugin"):
-        old, new = prior[unit], current[unit]
-        version = _version(old.get("version"), f"{BASELINE}: {unit}")
-        if not re.fullmatch("[0-9a-f]{64}", old.get("sha256", "")):
-            raise ManifestInvalid(f"{BASELINE}: {unit} 지문 오류")
-        if new == old:
-            continue
-        if tuple(map(int, new["version"].split("."))) <= tuple(map(int, version.split("."))):
-            raise ManifestInvalid(f"{unit}: 직전 {version} 이후 설치 내용 변경 또는 버전 하락 — 버전 갱신 필요")
+    prior = receipt(root)
+    if files is None:
+        files = release_files.inventory(root)
+    current = snapshot(root, "", files)
+    failures = []
+    for unit in UNITS if channel == "both" else (channel,):
+        old, new = _unit(prior, unit), current[unit]
+        version = old["version"]
+        if tuple(map(int, new["version"].split("."))) < tuple(map(int, version.split("."))):
+            failures.append(f"{unit}: 직전 {version}보다 낮은 버전")
+        elif version == new["version"]:
+            prev = history[unit] if history is not None else None
+            if prev is not None:
+                detail = _difference(prev, projection(root, files, unit))
+                if detail:
+                    failures.append(f"{unit}: {version} 변경 — {detail}")
+            elif old["format"] != "v2":
+                failures.append(f"{unit}: 구형 기록 검증 후 v2로 재구성하거나 버전을 올리세요")
+            elif old["sha256"] != new["sha256"]:
+                failures.append(f"{unit}: 직전 {version} 이후 설치 내용 변경")
+    if failures:
+        raise ManifestInvalid(" / ".join(failures) + " — 버전 갱신 필요")
 
 
 if __name__ == "__main__":
@@ -156,5 +319,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository", type=Path)
     parser.add_argument("ref", help="실제로 배포한 태그 또는 커밋")
+    parser.add_argument("--plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
     args = parser.parse_args()
-    print(json.dumps(historical(args.repository, args.ref), ensure_ascii=False, indent=2))
+    print(json.dumps(historical(args.repository, args.ref, args.plugin_ref), ensure_ascii=False, indent=2))

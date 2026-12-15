@@ -111,37 +111,52 @@ ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-work
 
 Update the marketplace and plugin in their original scope. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
 
-엔진 버전은 `pyproject.toml`의 `project.version`에서, 플러그인 버전은 `.claude-plugin/plugin.json`에서만 관리한다. 마켓 항목에 버전을 중복 선언하지 않는다. `uv lock`으로 자체 패키지 항목을 맞춘다. 개발 환경을 활성화하고 직전 공급 커밋과 후보 HEAD를 신뢰할 수 있는지 확인한 뒤 실행한다. 첫 전환 기준은 각 저장소가 공급한 기존 main이다.
+엔진 버전은 `pyproject.toml`의 `project.version`, 플러그인 버전은 `.claude-plugin/plugin.json`의 `version` 한 곳에서 관리한다. `uv lock`으로 자체 패키지 항목을 맞춘다. 마켓 항목에 버전을 중복 선언하지 않는다. 검토한 체크아웃에서 `uv sync --locked --extra dev`로 개발 환경을 준비하고 활성화한다. Git, Claude Code, pip와 uv에 캐시된 PyYAML이 필요하다.
+
+릴리스 담당자는 **후보와 독립된 공급 기록**에서 승인된 직전 엔진·플러그인 커밋의 전체 SHA를 각각 확인해 `PREVIOUS`, `PREVIOUS_PLUGIN`에 설정한다. 첫 전환은 이 저장소가 공급한 기존 main 커밋이다. 두 채널이 같아도 각각 확인한다. 현재 후보의 `tools/release-baseline.json`에서 값을 복사하면 기록의 최신성을 검증할 수 없다.
+
+Use the engine version in `pyproject.toml` and the plugin version in `.claude-plugin/plugin.json`. Keep the lockfile synchronized. In the trusted checkout, activate the locked development environment with Git, Claude Code, pip and PyYAML cached by uv. Set `PREVIOUS` and `PREVIOUS_PLUGIN` to independently approved full commit IDs of the last engine and plugin supplies. For the first transition confirm the previously distributed main commit. Check both channels even if they match. The embedded receipt cannot establish freshness.
 
 ```sh
-PREVIOUS=$(python -c 'import json; print(json.load(open("tools/release-baseline.json"))["commit"])')
+: "${PREVIOUS:?approved prior engine commit required}"
+: "${PREVIOUS_PLUGIN:?approved prior plugin commit required}"
+python -m tools.artifact_versions . "$PREVIOUS" --plugin-ref "$PREVIOUS_PLUGIN"
 python -m tools.verify_release .
-python -m tools.check_upgrade --previous "$PREVIOUS"
-python -m tools.check_upgrade --previous "$PREVIOUS" --scope project
+python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN"
+python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --scope project
 ```
 
-검사에는 Git, Claude Code, pip, 개발 의존성과 PyYAML을 캐시한 uv가 필요하다. 커밋한 변경만 검사한다. 직전 공급본이 바뀌면 해당 저장소의 태그나 SHA로 `python -m tools.artifact_versions . "$PREVIOUS"`를 실행하고 결과를 검토한 뒤 `tools/release-baseline.json`을 갱신한다.
+공급 이력이 바뀌면 첫 명령의 출력을 검토해 `tools/release-baseline.json`을 갱신하고 커밋한 후 검증한다. 이전 기록은 원본과 함께 보존한다. `--installer-python <절대경로>`를 반복하면 여러 Python에서 등록 대역을 사용해 설치 조건을 확인한다. 지원 인터프리터에는 PyYAML이 필요하다. 실제 플러그인 갱신 검사는 별도의 격리된 로컬 Git 마켓에서 실행한다.
 
-The upgrade check builds trusted Git commits only (default candidate: HEAD). It needs Git, Claude Code, Python with pip and the dev dependencies, and uv with PyYAML cached offline. It compares fresh installs, upgrades and retries in disposable environments. To prepare the next release, review the output of `python -m tools.artifact_versions . "$PREVIOUS"` against the last distribution before updating `tools/release-baseline.json`. Never use an unreleased candidate as its own baseline.
+When supply history changes, review the generated receipt, update and commit `tools/release-baseline.json` before testing, and retain the original records. Repeat `--installer-python <absolute-path>` to exercise the shell installer using a registration stub. Supported interpreters need PyYAML. Real plugin upgrades use a separate local Git marketplace.
+
 #### 배포 후보 만들기와 재검증 / Building and rechecking a release candidate
 
-검토한 저장소의 깨끗한 체크아웃에서 `uv sync --locked --extra dev`로 환경을 맞추고 가상환경을 활성화한다. 아래 HEAD의 전체 SHA가 승인한 커밋과 일치하는지 확인한다. 출력은 새 경로를 쓴다. 위의 두 설치 범위 검사도 같은 커밋으로 실행한다.
+아래 HEAD가 승인된 커밋인지 확인한다. 위의 두 설치 범위 검사도 같은 커밋으로 실행한다. 새 출력 경로를 사용한다.
 
-Use the locked development environment in a trusted checkout. Confirm the repository, edition and full HEAD SHA against the approved release. Run both upgrade checks above for that commit. Use a new output directory for each candidate.
+Confirm that HEAD is the approved commit. Use that same commit for both upgrade scopes and a new output directory.
 
 ```sh
 REPOSITORY=https://github.com/23226004/ADACA
 EDITION=adaca
 COMMIT=$(git rev-parse --verify HEAD)
 OUTPUT="$PWD/dist/$EDITION-$COMMIT"
-python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT"
+python -m tools.release_candidate --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT"
 # 게시 직전에 같은 환경에서 실행 / Run again immediately before publication
-python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT" --recheck
+python -m tools.release_candidate --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT" --recheck
 ```
 
 승인한 Git 파일로 소스 배포본을 만들고 검증한 뒤 Git 없는 폴더에서 휠을 재빌드한다. 두 파일과 `release.json`, `SHA256SUMS`를 함께 보관한다. 재검증이 실패하면 게시를 중단한다. `python -m tools.verify_release . --sdist <sdist> --wheel <wheel>`은 작업 폴더와 대조하는 개발용 검사다. [배포 기준](docs/adr/ADR-003.md)
 
 The tool checks the source archive against selected Git blobs before rebuilding the wheel without Git. Keep both artifacts, `release.json` and `SHA256SUMS` together. Local `verify_release` compares against the working tree. Publication requires a successful pinned `--recheck`. Neither command publishes files. [Release policy](docs/adr/ADR-003.en.md)
+
+[ADR-004](docs/adr/ADR-004.md)의 v2 지문은 경로, Git 실행 모드, SHA-256과 설치 단위별 설정을 비교한다. 직전 공급 기록은 별도로 확인한다. 기본 검사는 두 채널을 대상으로 한다. 엔진만 공급할 때는 갱신·후보·재검증 명령에 `--channel engine`을 사용한다. 플러그인만 공급할 때는 `check_upgrade --channel plugin`으로 두 범위를 검증하고 기존 엔진 파일을 보존한다. 플러그인 검증만으로 새 엔진 파일을 만들지 않는다.
+
+같은 버전을 다시 발행하지 않는다. 공급 기록만 갱신했다면 기존 출력 폴더를 지정하고 `--recheck --original-record-sha256 <최초-release.json의-승인된-SHA256>`으로 원본을 확인한다. 구형 기록은 당시 계산법으로 먼저 검증한다. 같은 입력으로 재구성할 수 없으면 검증한 원본을 사용하거나 상위 버전으로 전환한다. 누락·불일치·미지원 형식이면 승격을 멈춘다.
+
+[ADR-004](docs/adr/ADR-004.en.md) defines v2 over paths, Git modes, SHA-256 and unit-specific settings. Check the receipt separately. Both channels are checked by default. For engine-only supply pass `--channel engine` to upgrade, candidate and recheck. For plugin-only supply use `check_upgrade --channel plugin` for both scopes and retain the released engine artifacts.
+
+Keep published files immutable. After a receipt-only refresh point to the original output and use `--recheck --original-record-sha256 <approved-original-release.json-hash>`. Verify legacy receipts with their historical algorithm. If inputs cannot be reconstructed, reuse a verified original or advance the version. Stop promotion for missing, mismatching or unsupported records.
 <!-- /artifact-upgrade -->
 
 ### CLI 로 (플러그인 없이, CI 등)

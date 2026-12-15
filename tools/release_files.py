@@ -1,6 +1,7 @@
 """ADR-003: compute exact paths from approved declarations, never a directory walk."""
 from __future__ import annotations
 
+import hashlib
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
@@ -22,10 +23,12 @@ platform/manifest_schema.py platform/standard.py platform/versions.py platform/y
 BUILD = """
 pyproject.toml hatch_build.py README.md uv.lock .standard/project.yaml
 tools/verify_release.py tools/release_files.py tools/package_checks.py
-tools/artifact_versions.py tools/release-baseline.json
+tools/artifact_versions.py
 """.split()
-INSTALL = """
-install.sh install.ps1 .claude-plugin/marketplace.json .claude-plugin/plugin.json
+BASELINE = "tools/release-baseline.json"
+INSTALL = ("install.sh", "install.ps1", ".claude-plugin/marketplace.json")
+RUNTIME = """
+.claude-plugin/plugin.json
 bin/autodocs bin/py.sh hooks/_common.py hooks/hooks.json
 """.split()
 HOOKS = {
@@ -55,10 +58,10 @@ def regular(root: Path, name: str) -> Path:
     return path
 
 
-def _bundle(read: Callable[[str], bytes], prefix: str, guide_dir: str, selected: set[str]) -> dict:
+def _bundle(read: Callable[[str], bytes], prefix: str, guide_dir: str, add: Callable[[str, str], None]) -> dict:
     def document(rel):
         path = canonical(prefix + rel)
-        selected.add(path)
+        add(path, "both")
         return yaml_io.loads(read(path).decode("utf-8"), where=path, manifest=True)
 
     entry = document("manifest.yaml")
@@ -71,46 +74,80 @@ def _bundle(read: Callable[[str], bytes], prefix: str, guide_dir: str, selected:
     for rel in [docs["pointer_template"], *(v["template"] for v in docs["types"].values())]:
         if not rel.startswith("templates/") or not rel.endswith((".md", ".yaml")):
             raise ManifestInvalid(f"템플릿 경로 오류: {rel}")
-        selected.add(canonical(prefix + rel))
+        add(prefix + rel, "both")
     for pair in model["workflow"].get("guides", {}).values():
         for rel in pair.values():
             if not rel.endswith(".md"):
                 raise ManifestInvalid(f"가이드 경로 오류: {rel}")
-            selected.add(canonical(guide_dir + rel))
+            add(guide_dir + rel, "both")
     return model
 
 
-def select(read: Callable[[str], bytes], exists: Callable[[str], bool]) -> list[str]:
-    """The reader may be backed by immutable Git blobs or by a local source tree."""
-    paths = {*BUILD, *INSTALL, "standard/DECISIONS.md"}
-    paths.update("src/autodocs/" + name for name in MODULES)
-    model = _bundle(read, "standard/", "docs/guides/", paths)
+def select(read: Callable[[str], bytes], exists: Callable[[str], bool]) -> dict[str, str]:
+    """Assign version responsibilities at selection time, including derived editions."""
+    paths = {}
+    seen = set()
+
+    def add(name: str, role: str):
+        key = canonical(name).casefold()
+        if key in seen or role not in ("engine", "both", "receipt"):
+            raise ManifestInvalid(f"배포 파일 중복·경로 충돌 또는 미분류: {name}")
+        seen.add(key)
+        paths[name] = role
+
+    add(BASELINE, "receipt")
+    for name in (*BUILD, *INSTALL):
+        add(name, "engine")
+    for name in (*RUNTIME, "standard/DECISIONS.md"):
+        add(name, "both")
+    for name in MODULES:
+        add("src/autodocs/" + name, "both")
+    model = _bundle(read, "standard/", "docs/guides/", add)
     index = "standard/versions/index.yaml"
     if exists(index):
-        paths.add(index)
+        add(index, "both")
         for row in yaml_io.loads(read(index).decode("utf-8"), where=index, manifest=True)["versions"]:
             rel = canonical(row["path"])
             if not rel.startswith("versions/") or row["edition"] != model["standard"]["edition"]:
                 raise ManifestInvalid(f"보관본 경로 또는 배포판 불일치: {rel}")
             prefix = "standard/" + rel + "/"
-            _bundle(read, prefix, prefix + "guides/", paths)
+            _bundle(read, prefix, prefix + "guides/", add)
 
     for tool, folder in (("codex", "adapters/codex"), ("claude", "skills")):
         for item in model["adapters"][tool]["provides"]:
             for skill in item.get("skills", []):
-                paths.add(f"{folder}/{skill}/SKILL.md")
+                add(f"{folder}/{skill}/SKILL.md", "engine" if tool == "codex" else "both")
             for command in item.get("commands", []):
-                paths.add(f"commands/{command}.md")
+                add(f"commands/{command}.md", "both")
             for hook in item.get("hooks", []):
-                paths.add("hooks/" + HOOKS[hook][1])
-    if len({canonical(p).casefold() for p in paths}) != len(paths):
-        raise ManifestInvalid("배포 파일 경로 충돌")
-    return sorted(paths)
+                add("hooks/" + HOOKS[hook][1], "both")
+    return dict(sorted(paths.items()))
 
 
-def source_files(root: Path) -> dict[str, Path]:
-    names = select(lambda p: regular(root, p).read_bytes(), lambda p: (root / p).exists())
-    return {name: regular(root, name) for name in names}
+def entry(name: str, role: str, mode: str, data: bytes) -> dict:
+    if mode not in ("100644", "100755") or (name == BASELINE and mode != "100644"):
+        raise ManifestInvalid(f"{name}: Git 모드 오류 {mode}")
+    if role not in ("engine", "both", "receipt") or (name == BASELINE) != (role == "receipt"):
+        raise ManifestInvalid(f"{name}: 배포 파일 역할 오류")
+    return {"role": role, "mode": mode, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def inventory(root: Path) -> dict[str, dict]:
+    """Git-free rebuild. The candidate builder restores executable bits before this step."""
+    selected = select(lambda p: regular(root, p).read_bytes(),
+                      lambda p: (root / p).is_symlink() or (root / p).exists())
+    result = {}
+    for name, role in selected.items():
+        path = regular(root, name)
+        mode = "100755" if path.stat().st_mode & 0o111 else "100644"
+        result[name] = entry(name, role, mode, path.read_bytes())
+    return result
+
+
+def source_files(root: Path, files: dict | None = None) -> dict[str, Path]:
+    if files is None:
+        files = inventory(root)
+    return {name: regular(root, name) for name in files}
 
 
 def wheel_files(files: dict[str, Path]) -> dict[str, Path]:

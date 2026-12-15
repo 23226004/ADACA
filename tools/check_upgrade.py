@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from autodocs.platform import yaml_io
 from tools import artifact_versions as artifacts
-from tools.verify_release import require, verify, verify_wheel
+from tools.verify_release import ARTIFACT_ERRORS, require, verify, verify_wheel
 
 
 def run(*cmd, cwd: Path, env: dict) -> str:
@@ -39,13 +40,43 @@ def probe(command, tool, expected, work, env):
     return view
 
 
-def wheel_trials(tmp, old, new, expected, env):
+def installer_trial(work, new, python, env):
+    """Run the actual shell installer with one interpreter and an offline registration stub."""
+    work.mkdir()
+    python = Path(python).absolute()
+    actual = run(python, "-c", "import sys; print('%s.%s' % sys.version_info[:2])", cwd=work, env=env)
+    floor = artifacts._toml(new / "pyproject.toml")["project"]["requires-python"][2:]
+    supported = tuple(map(int, actual.split("."))) >= tuple(map(int, floor.split(".")))
+    if supported:
+        run(python, "-c", "import yaml", cwd=work, env=env)
+    for name, line in (("python3", 'exec "$TRIAL_PYTHON" "$@"'),
+                       ("claude", 'echo "$1 $2" >> "$HOME/calls"')):
+        script = work / name
+        script.write_text("#!/bin/sh\n" + line + "\n", encoding="utf-8")
+        script.chmod(0o755)
+    shell = shutil.which("sh")
+    require(shell, "설치 검사에 sh가 필요합니다")
+    trial = dict(env, TRIAL_PYTHON=str(python), HOME=str(work), PATH=str(work), PIP_NO_INDEX="1")
+    result = subprocess.run([shell, new / "install.sh", "--dev", new], cwd=work, env=trial,
+                            text=True, capture_output=True, timeout=30)
+    calls = work / "calls"
+    if supported:
+        require(result.returncode == 0 and calls.exists() and
+                calls.read_text().splitlines() == ["plugin marketplace", "plugin install"],
+                f"install.sh: Python {actual} 등록 호출 실패")
+    else:
+        require(result.returncode != 0 and not calls.exists() and f"Python {floor}+" in result.stderr,
+                f"install.sh: Python {actual} 지원 범위 밖 실행 또는 오류 메시지 불일치")
+    print(f"PASS install.sh Python {actual} supported={supported} registration=stub")
+
+
+def wheel_trials(tmp, old, new, expected, env, channel):
     wheels = {}
     for src in (old, new):
         dist = tmp / ("wheel-" + src.name)
         run(sys.executable, "-m", "hatchling", "build", "-t", "wheel", "-d", dist, cwd=src, env=env)
         wheels[src], = dist.glob("*.whl")
-    verify_wheel(new, wheels[new], verify(new))
+    verify_wheel(new, wheels[new], verify(new, channel=channel))
     results = []
     for mode in ("upgrade", "fresh"):
         venv = tmp / mode
@@ -77,7 +108,7 @@ def files(root):
     return {f.relative_to(root): f.read_bytes() for f in root.rglob("*") if f.is_file()}
 
 
-def plugin_trials(tmp, repo, previous, candidate, new, expected, scope, env):
+def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env):
     """Git 마켓플레이스의 설치 캐시를 검사한다. 로컬 폴더 직접 로딩을 허용하지 않는다."""
     store = tmp / "store.git"
     alias = "https://example.invalid/isolated/autodocs.git"
@@ -122,7 +153,7 @@ def plugin_trials(tmp, repo, previous, candidate, new, expected, scope, env):
         claude("marketplace", "add", alias, "--scope", scope)
         claude("install", plugin, "--scope", scope)
         if mode == "upgrade":
-            installed(artifacts.plugin_version(tmp / "old"), previous)
+            installed(artifacts.plugin_version(old), previous)
             git("-C", store, "update-ref", ref, candidate)
         for step in range(2 if mode == "upgrade" else 1):
             if mode == "upgrade":
@@ -131,14 +162,22 @@ def plugin_trials(tmp, repo, previous, candidate, new, expected, scope, env):
             path = installed(version, candidate)
             require(artifacts.snapshot(path, candidate)["plugin"] == artifacts.snapshot(new, candidate)["plugin"],
                     "플러그인 설치 내용 불일치")
-            results.append(probe([sys.executable, path / "bin/autodocs"], "claude", expected,
-                                 home / f"probe-{step}", profile))
+            launcher = path / "bin/autodocs"
+            direct = [launcher] if os.name == "posix" else [sys.executable, launcher]
+            view = probe(direct, "claude", expected, home / f"probe-{step}", profile)
+            via_shell = probe(["sh", path / "bin/py.sh", launcher], "claude", expected,
+                              home / f"shell-{step}", profile)
+            require(view == via_shell, "플러그인 진입점 조회 불일치")
+            results.append(view)
     require(results[0] == results[1] == results[2], "플러그인 갱신·재시도·신규 설치 조회 불일치")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous", required=True, help="직전 배포 커밋 또는 태그")
+    parser.add_argument("--previous-plugin", help="플러그인의 직전 커밋이 다르면 별도로 지정")
+    parser.add_argument("--channel", choices=("both", "engine", "plugin"), default="both")
+    parser.add_argument("--installer-python", type=Path, action="append", help="설치 하한을 확인할 인터프리터 (반복 가능)")
     parser.add_argument("--candidate", default="HEAD", help="검사할 커밋 (작업 폴더 변경 제외)")
     parser.add_argument("--scope", choices=("user", "project"), default="user")
     args = parser.parse_args()
@@ -151,16 +190,29 @@ def main():
         old, new = tmp / "old", tmp / "new"
         previous = artifacts.export_commit(repo, args.previous, old)
         candidate = artifacts.export_commit(repo, args.candidate, new)
-        require(artifacts.snapshot(old, previous) == json.loads((new / artifacts.BASELINE).read_text(encoding="utf-8")),
-                "직전 배포 커밋과 기록 불일치")
-        verify(new)
+        plugin_old, plugin_commit = old, previous
+        if args.previous_plugin is not None:
+            plugin_old = tmp / "plugin-old"
+            plugin_commit = artifacts.export_commit(repo, args.previous_plugin, plugin_old)
+        prior = artifacts.receipt(new)
+        history = artifacts.trusted_history(repo, prior, candidate, previous, plugin_commit)
+        verify(new, history=history, channel=args.channel)
         marker = yaml_io.load(new / ".standard/project.yaml")
-        wheel_trials(tmp, old, new, marker, env)
-        plugin_trials(tmp, repo, previous, candidate, new, marker, args.scope, env)
-        print(f"PASS {marker['standard_edition']} {previous} -> {candidate} scope={args.scope} "
-              f"engine={artifacts.engine_version(new)} plugin={artifacts.plugin_version(new)} "
-              "wheel+plugin upgrade/retry/fresh, legacy recovery")
+        for i, python in enumerate(args.installer_python or [sys.executable]):
+            installer_trial(tmp / f"installer-{i}", new, python, env)
+        if args.channel in ("engine", "both"):
+            if args.channel == "engine":
+                env["AUTODOCS_ENGINE_ONLY"] = "1"
+            wheel_trials(tmp, old, new, marker, env, args.channel)
+        if args.channel in ("plugin", "both"):
+            plugin_trials(tmp, repo, plugin_commit, candidate, plugin_old, new, marker, args.scope, env)
+        print(f"PASS {marker['standard_edition']} {previous}/{plugin_commit} -> {candidate} "
+              f"scope={args.scope} channel={args.channel} upgrade/retry/fresh")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ARTIFACT_ERRORS as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        sys.exit(1)

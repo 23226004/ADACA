@@ -14,7 +14,7 @@ from autodocs.features import profile
 from autodocs.features.release import validate_bundle
 from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef, safe_path
 from autodocs.platform import standard, versions, yaml_io
-from tools import artifact_versions
+from tools import artifact_versions, release_files
 from tools.package_checks import verify_sdist, verify_wheel
 from tools.release_files import HOOKS
 
@@ -140,13 +140,30 @@ def verify_marketplace(root: Path, spec: dict, readme: str) -> None:
             "README.md: 팀 설치 설정 불일치")
 
 
-def _verify(root: Path) -> tuple[StandardRef, dict]:
+def verify_installation(root: Path, files: dict) -> None:
+    """Keep the standalone bootstraps consistent even when both versions increase."""
+    constraint = artifact_versions._toml(root / "pyproject.toml")["project"]["requires-python"]
+    match = re.fullmatch(r">=(\d+)\.(\d+)", constraint)
+    require(match is not None, f"pyproject.toml: Python 하한 형식 오류 {constraint}")
+    floor = match.groups()
+    for name in ("bin/autodocs", "bin/py.sh", "install.sh"):
+        require(files[name]["mode"] == "100755", f"engine/plugin {name}: 실행 모드 100755 필요")
+    for name, count in (("install.sh", 2), ("install.ps1", 1), ("bin/py.sh", 2)):
+        text = read(root / name)
+        tests = re.findall(r"sys\.version_info\s*>=\s*\((\d+),\s*(\d+)\)", text)
+        require(tests == [floor] * count and f"Python {'.'.join(floor)}+" in text,
+                f"engine {name}: Python 하한 또는 오류 안내가 {constraint}와 불일치")
+    docs = re.findall(r"Python (\d+)\.(\d+)(?:\+| 이상)", read(root / "README.md"))
+    require(bool(docs) and set(docs) == {floor}, f"README.md: Python 하한 {constraint} 불일치")
+
+
+def _verify(root: Path, *, files=None, history=None, channel="both") -> tuple[StandardRef, dict]:
     m = standard.load_manifest(root / "standard")
     current, index = validate_bundle(m)
     verify_adapters(root, m)
     require(bool(index), "기본판에 workflow.guides가 필요합니다")
-    files = {p for pair in m["workflow"]["guides"].values() for p in pair.values()}
-    require(files == {p.relative_to(root / "docs/guides").as_posix() for p in (root / "docs/guides").rglob("*.md")},
+    guide_paths = {p for pair in m["workflow"]["guides"].values() for p in pair.values()}
+    require(guide_paths == {p.relative_to(root / "docs/guides").as_posix() for p in (root / "docs/guides").rglob("*.md")},
             "docs/guides: 선언과 배포 파일 불일치")
     entries = versions.read_index(m, optional=True)
     for key, row in entries.items():
@@ -162,13 +179,16 @@ def _verify(root: Path) -> tuple[StandardRef, dict]:
     for field, value in profile.pinned({}, current).items():
         require(marker.get(field) == value, f"{path} — 자체 마커 {field} 불일치 (기대 {value})")
     profile.from_dict(m, marker)
-    artifact_versions.verify(root)
+    if files is None:
+        files = release_files.inventory(root)
+    verify_installation(root, files)
+    artifact_versions.verify(root, files, history=history, channel=channel)
     return current, index
 
 
-def verify(root: Path) -> dict:
+def verify(root: Path, *, files=None, history=None, channel="both") -> dict:
     """빌드 훅과 파생판 준비 도구에는 검증된 기본판의 가이드 색인을 반환한다."""
-    _, index = _verify(root)
+    _, index = _verify(root, files=files, history=history, channel=channel)
     return index
 
 
