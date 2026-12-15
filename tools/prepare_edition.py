@@ -21,16 +21,14 @@ INSTALL = ("README.md", "install.sh", "install.ps1", ".claude-plugin/marketplace
 IGNORE = shutil.ignore_patterns("*.pyc", "__pycache__", ".DS_Store", ".pytest_cache", "release-baseline.json")
 
 
-def hashes(root: Path) -> dict[str, str]:
-    files = {}
-    for name in COMMON:
-        for path in (root / name).rglob("*"):
-            if path.is_file() and path.name != ".DS_Store" and "__pycache__" not in path.parts:
-                files[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    for rel in (*release_files.BUILD, "tools/release_candidate.py"):
-        if rel not in ("README.md", artifacts.BASELINE, ".standard/project.yaml"):
-            files[rel] = hashlib.sha256(release_files.regular(root, rel).read_bytes()).hexdigest()
-    return files
+def hashes(root: Path) -> dict:
+    inventory = release_files.inventory(root)
+    common = {name: row for name, row in inventory.items()
+              if name.startswith(tuple(folder + "/" for folder in COMMON))
+              or (name in release_files.BUILD and name not in ("README.md", ".standard/project.yaml"))}
+    for name in ("tools/release_candidate.py", "tools/check_upgrade.py"):
+        common[name] = hashlib.sha256(release_files.regular(root, name).read_bytes()).hexdigest()
+    return common
 
 
 def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
@@ -115,12 +113,13 @@ def write_candidate_marker(downstream: Path, out: Path) -> None:
 
 
 def prepare_installation(source: Path, downstream: Path, out: Path, previous_ref: str | None,
-                         plugin_version: str | None) -> None:
+                         plugin_version: str | None, previous_plugin_ref: str | None = None) -> None:
     """마켓 이름·URL·작성자는 대상 저장소에서, 직전 지문은 해당 배포판 이력에서 가져온다."""
     baseline = downstream / artifacts.BASELINE
-    if previous_ref or not baseline.is_file():
+    if previous_ref or previous_plugin_ref or not baseline.is_file():
         require((downstream / ".git").exists(), "최초 기준은 직전 배포 커밋이 있는 Git 체크아웃에서 추출하세요")
-        prior = artifacts.historical(downstream, previous_ref or "origin/main")
+        require(previous_ref, "파생판의 직전 공급 커밋을 지정하세요")
+        prior = artifacts.historical(downstream, previous_ref, previous_plugin_ref)
         (out / artifacts.BASELINE).write_text(json.dumps(prior, indent=2) + "\n", encoding="utf-8")
     else:
         shutil.copy2(baseline, out / artifacts.BASELINE)
@@ -158,7 +157,8 @@ def prepare_installation(source: Path, downstream: Path, out: Path, previous_ref
 
 
 def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
-            previous_ref: str | None = None, plugin_version: str | None = None) -> None:
+            previous_ref: str | None = None, plugin_version: str | None = None,
+            previous_plugin_ref: str | None = None) -> None:
     verify(source)
     market = json.loads(read(downstream / ".claude-plugin/marketplace.json"))
     require(market["name"] == edition, "파생판 마켓플레이스 이름 불일치")
@@ -182,7 +182,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
     for name in INSTALL:
         (out / name).parent.mkdir(exist_ok=True)
         shutil.copy2(downstream / name, out / name)
-    prepare_installation(source, downstream, out, previous_ref, plugin_version)
+    prepare_installation(source, downstream, out, previous_ref, plugin_version, previous_plugin_ref)
     for rel, text in content.items():
         (out / rel).parent.mkdir(exist_ok=True, parents=True)
         (out / rel).write_text(text, encoding="utf-8")
@@ -208,8 +208,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
     context.write_text(body.replace("# 프로젝트 컨텍스트 — autodocs", f"# 프로젝트 컨텍스트 — {name}", 1),
                        encoding="utf-8")
     write_candidate_marker(downstream, out)
-    verify(out)
-    release_files.source_files(out)
+    verify(out, files=release_files.inventory(out))
     compare(source, out)
 
 
@@ -219,8 +218,10 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=Path.cwd())
     parser.add_argument("--edition", required=True)
-    parser.add_argument("--previous-ref", help="파생판 직전 배포 커밋. 첫 전환의 기본값은 origin/main")
+    parser.add_argument("--previous-ref", required=True, help="파생판 직전 공급 커밋")
+    parser.add_argument("--previous-plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
     parser.add_argument("--plugin-version", help="파생판이 별도로 올릴 플러그인 버전")
     args = parser.parse_args()
     prepare(args.source, args.downstream, args.output, args.edition,
-            previous_ref=args.previous_ref, plugin_version=args.plugin_version)
+            previous_ref=args.previous_ref, plugin_version=args.plugin_version,
+            previous_plugin_ref=args.previous_plugin_ref)

@@ -151,11 +151,15 @@ def test_runtime_only_opens_requested_bundle(release_root):
         verify_release.verify(release_root)
 
 
-def test_valid_index_checks_normalized_headings_and_distinct_editions(release_root):
+@pytest.mark.parametrize("foreign", [False, True])
+def test_valid_index_checks_normalized_headings_and_distinct_editions(release_root, foreign):
     base = release_root / "standard"
     old = archive(release_root)
     meta = yaml_io.load(base / "manifest.yaml")
-    meta["standard"]["edition"] = "another-edition"
+    if foreign:
+        meta["standard"]["edition"] = "another-edition"
+    else:
+        meta["standard"]["version"] = "previous"
     yaml_io.dump(meta, old / "manifest.yaml")
     path = old / "templates/CHANGELOG.md"
     path.write_text(path.read_text(encoding="utf-8").replace("### Fixed", "### 3. **Fixed** — details"),
@@ -163,7 +167,13 @@ def test_valid_index_checks_normalized_headings_and_distinct_editions(release_ro
     paths = [row["path"] for row in versions.read_index(standard.load_manifest(base), optional=True).values()]
     index = build_standard_index.build(base, [*paths, ARCHIVE])
     yaml_io.dump(index, base / versions.INDEX)
-    assert verify_release.verify(release_root)["ko"]["workflow.check"]
+    # The general resolver supports distinct identities. Distribution archives
+    # must belong to their own edition, as already required by the package selector.
+    if foreign:
+        with pytest.raises(ManifestInvalid, match="보관본 경로 또는 배포판 불일치"):
+            verify_release.verify(release_root)
+    else:
+        assert verify_release.verify(release_root)["ko"]["workflow.check"]
     selected, ref = versions.resolve(standard.read_entry(base), versions.identity(meta["standard"]), None)
     assert ref.digest == next(row["digest"] for row in index["versions"] if row["path"] == ARCHIVE)
     assert selected["standard"] == meta["standard"]

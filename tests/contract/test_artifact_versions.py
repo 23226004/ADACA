@@ -126,7 +126,10 @@ def test_hook_only_bump_and_numeric_order(release_root):
     change_plugin(release_root, "0.9.0")
     pin_current(release_root)
     change_plugin(release_root, "0.10.0")
-    verify_release.verify(release_root)
+    verify_release.verify(release_root, channel="plugin")
+    # Reissuing the sdist with a new plugin manifest requires an engine bump too.
+    with pytest.raises(ManifestInvalid, match="engine"):
+        verify_release.verify(release_root)
     change_plugin(release_root, "0.8.0")
     with pytest.raises(ManifestInvalid, match="plugin"):
         artifacts.verify(release_root)
