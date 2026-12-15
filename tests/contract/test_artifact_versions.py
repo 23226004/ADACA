@@ -111,6 +111,7 @@ def test_migrate_market_once_then_preserve_independent_plugin(release_root, tmp_
     ("bin/py.sh", "plugin"), ("commands/std-init.md", "plugin"),
     ("skills/standard-workflow/SKILL.md", "plugin"),
     ("standard/templates/README.md", "engine"), ("docs/guides/engineering-workflow.md", "engine"),
+    ("tools/release_files.py", "engine"), ("tools/package_checks.py", "engine"),
 ])
 def test_reuse_or_replay(release_root, file, unit):
     pin_current(release_root)

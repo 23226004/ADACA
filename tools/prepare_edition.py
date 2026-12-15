@@ -12,6 +12,7 @@ from autodocs.features import profile
 from autodocs.foundation import safe_path
 from autodocs.platform import standard, versions, yaml_io
 from tools import artifact_versions as artifacts
+from tools import release_files
 from tools.verify_release import read, readme_version, require, verify
 
 CORE_SKILL = "adaca-core-workflow"
@@ -26,6 +27,9 @@ def hashes(root: Path) -> dict[str, str]:
         for path in (root / name).rglob("*"):
             if path.is_file() and path.name != ".DS_Store" and "__pycache__" not in path.parts:
                 files[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for rel in (*release_files.BUILD, "tools/release_candidate.py"):
+        if rel not in ("README.md", artifacts.BASELINE, ".standard/project.yaml"):
+            files[rel] = hashlib.sha256(release_files.regular(root, rel).read_bytes()).hexdigest()
     return files
 
 
@@ -136,6 +140,9 @@ def prepare_installation(source: Path, downstream: Path, out: Path, previous_ref
     start, end = "<!-- artifact-upgrade -->", "<!-- /artifact-upgrade -->"
     original = read(source / "README.md")
     block = original[original.index(start):original.index(end) + len(end)]
+    original_market = json.loads(read(source / artifacts.MARKET))
+    block = block.replace(f"EDITION={original_market['name']}\n", f"EDITION={market['name']}\n")
+    block = block.replace(original_market["plugins"][0]["repository"], entry["repository"])
     path = out / "README.md"
     text = read(path)
     if start in text:
@@ -160,7 +167,13 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
     for root in (source, downstream):
         require(not out.resolve().is_relative_to(root.resolve()), "출력은 입력 저장소 밖에 지정하세요")
     out.mkdir(parents=True, exist_ok=False)
-    for name in (*COMMON, "tools", "tests", "docs/context", "docs/architecture",
+    # Only propagate approved common runtime files. Guides, adapters and
+    # historical bundles are resolved again for the destination edition.
+    for rel, path in release_files.source_files(source).items():
+        if rel.startswith(tuple(name + "/" for name in COMMON)):
+            (out / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, out / rel)
+    for name in ("tools", "tests", "docs/context", "docs/architecture",
                  "docs/requirements", "docs/proposals", "docs/adr", "docs/releases"):
         shutil.copytree(source / name, out / name, ignore=IGNORE)
     for name in ("pyproject.toml", "hatch_build.py", "uv.lock", "standard/DECISIONS.md", ".gitattributes",
@@ -196,6 +209,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
                        encoding="utf-8")
     write_candidate_marker(downstream, out)
     verify(out)
+    release_files.source_files(out)
     compare(source, out)
 
 
