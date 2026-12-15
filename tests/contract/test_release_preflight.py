@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from autodocs.features import profile
 from autodocs.foundation import AutodocsError, ManifestInvalid
 from autodocs.platform import standard, versions, yaml_io
 from tools import build_standard_index, verify_release
@@ -15,7 +16,7 @@ ARCHIVE = "versions/previous"
 
 def archive(root):
     base = root / "standard"
-    old = shutil.copytree(base, root / "old")
+    old = shutil.copytree(base, root / "old", ignore=shutil.ignore_patterns("versions"))
     shutil.copytree(root / "docs/guides", old / "guides")
     entry = yaml_io.load(old / "manifest.yaml")
     entry["standard"]["version"] = "previous"
@@ -29,7 +30,9 @@ def save_index(root):
     base = root / "standard"
     ref = versions.fingerprint(standard.load_manifest(base / ARCHIVE))
     row = dict(edition=ref.edition, version=ref.version, digest=ref.digest, path=ARCHIVE)
-    yaml_io.dump({"versions": [row]}, base / versions.INDEX)
+    index = base / versions.INDEX
+    rows = yaml_io.load(index)["versions"] if index.exists() else []
+    yaml_io.dump({"versions": [*rows, row]}, index)
     return row
 
 
@@ -70,6 +73,9 @@ def test_pointer_requires_an_actual_substitution_at_release(release_root):
     with pytest.raises(ManifestInvalid, match="context_path"):
         verify_release.verify(release_root)
     path.write_text("${context_path}", encoding="utf-8")
+    ref = versions.fingerprint(standard.load_manifest(release_root / "standard"))
+    marker = release_root / ".standard/project.yaml"
+    yaml_io.dump(profile.pinned(yaml_io.load(marker), ref), marker)
     assert verify_release.verify(release_root)["ko"]["workflow.check"]
 
 
@@ -155,11 +161,12 @@ def test_valid_index_checks_normalized_headings_and_distinct_editions(release_ro
     path = old / "templates/CHANGELOG.md"
     path.write_text(path.read_text(encoding="utf-8").replace("### Fixed", "### 3. **Fixed** — details"),
                     encoding="utf-8")
-    index = build_standard_index.build(base, [ARCHIVE])
+    paths = [row["path"] for row in versions.read_index(standard.load_manifest(base), optional=True).values()]
+    index = build_standard_index.build(base, [*paths, ARCHIVE])
     yaml_io.dump(index, base / versions.INDEX)
     assert verify_release.verify(release_root)["ko"]["workflow.check"]
     selected, ref = versions.resolve(standard.read_entry(base), versions.identity(meta["standard"]), None)
-    assert ref.digest == index["versions"][0]["digest"]
+    assert ref.digest == next(row["digest"] for row in index["versions"] if row["path"] == ARCHIVE)
     assert selected["standard"] == meta["standard"]
 
 

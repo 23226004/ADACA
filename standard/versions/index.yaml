@@ -1,0 +1,5 @@
+versions:
+- edition: adaca
+  version: 0.1.0
+  path: versions/0.1.0
+  digest: 24b58d1eb6e36431b0ffc47f63858f5752296bd0791b36d15f1f6c669c155907

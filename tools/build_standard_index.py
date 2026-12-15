@@ -16,7 +16,7 @@ def build(root: Path, archives: list[str]) -> dict:
     for rel in sorted(archives):
         ref, _ = validate_bundle(versions.load_archive(default, rel))
         entries.append({"edition": ref.edition, "version": ref.version, "path": norm_rel(rel), "digest": ref.digest})
-    versions.index_entries(default, entries)
+    versions.verify_support(default, versions.index_entries(default, entries))
     return {"versions": entries}
 
 

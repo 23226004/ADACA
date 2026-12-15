@@ -40,9 +40,13 @@ def from_dict(manifest: dict, raw: dict) -> Profile:
     return Profile(**known, extra=extra)
 
 
+def pinned(data: dict, ref: StandardRef) -> dict:
+    """기존 프로필과 확장 필드를 유지하고 선택한 표준 식별 정보만 반영한다."""
+    return dict(data, standard_version=ref.version, standard_edition=ref.edition, standard_digest=ref.digest)
+
+
 def render(profile: Profile, ref: StandardRef) -> str:
     """다른 출력물과 함께 쓰기 전에 직렬화를 마친다."""
     data = asdict(profile)
     data.update(data.pop("extra"))
-    data.update(standard_version=ref.version, standard_edition=ref.edition, standard_digest=ref.digest)
-    return yaml_io.dumps(data)
+    return yaml_io.dumps(pinned(data, ref))

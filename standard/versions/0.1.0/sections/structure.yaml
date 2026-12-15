@@ -1,0 +1,94 @@
+# -----------------------------------------------------------------------------
+# 3. 프로젝트 구조 (Project Structure Standard)
+# -----------------------------------------------------------------------------
+# 최상위 디렉터리. requirement 의미는 docs.types 와 동일.
+top_level:
+  docs/:          { requirement: required }
+  src/:           { requirement: required }
+  tests/:         { requirement: required }
+  tests/unit/:    { requirement: required }
+  tests/integration/: { requirement: optional }
+  tests/e2e/:     { requirement: optional }
+  config/:        { requirement: optional }   # [D-09]
+  tools/:         { requirement: optional }   # [D-09]
+  .github/:       { requirement: optional }   # GitHub Workflow 축 확정 후 required 검토
+  .standard/:     { requirement: required }   # 표준 준수 마커 (compliance.marker 참조)
+
+# 4계층. 디렉터리명 확정 (D-01): foundation / platform / features / customization
+layers:
+  - id: L0
+    name: foundation
+    role: [Logging, Exception, Common Utility, Security, Contracts]
+    change_policy: 공통 표준 변경 시에만 수정. 일반 기능 개발로는 수정하지 않음.
+    review: required
+  - id: L1
+    name: platform
+    role: [External API, File System, Authentication, Database, Host API(AutoCAD 등)]
+    change_policy: 변경 가능. 외부 시스템 영향 확인.
+    review: recommended
+  - id: L2
+    name: features
+    role: [실제 비즈니스 기능 구현]
+    change_policy: 일반 개발 영역. 새로운 기능은 우선 L2 에서 구현.
+    review: normal
+  - id: L3
+    name: customization
+    role: [프로젝트별 규칙, 고객사 설정, 템플릿, Mapping]
+    change_policy: 프로젝트별 자유 변경. 공통 모듈에는 영향 없음.
+    review: normal
+
+# 의존성 규칙: 상위 → 하위 방향만 허용. (Customization → Features → Platform → Foundation)
+dependency_rules:
+  direction: downward_only
+  allowed:
+    - { from: L3, to: [L2, L1, L0] }
+    - { from: L2, to: [L1, L0] }
+    - { from: L1, to: [L0] }
+    - { from: L0, to: [] }
+  forbidden_examples:
+    - { from: L0, to: L2 }   # Foundation 은 상위 비즈니스 기능을 알지 않아야 한다
+    - { from: L0, to: L1 }
+    - { from: L1, to: L2 }
+
+# 언어/프레임워크별 레이아웃 프리셋 (D-02 확정).
+#   layer_dirs   : 4계층의 실제 디렉터리. {package}=snake_case 이름, {Name}=PascalCase 이름
+#   import_roots : import 문의 절대 경로를 해석하는 기준 디렉터리 ("" = 루트). 여기 기준으로 해석된 경로가
+#                  실제로 존재할 때만 계층으로 인정한다 (stdlib 이름 충돌 방지).
+#                  TypeScript 의 bare specifier('platform') 는 항상 패키지이므로 aliases 로만 해석한다
+#   aliases      : 번들러 alias ($lib 등) → 경로
+#   entry_dirs   : 프레임워크가 강제하는 진입점. L2 의 얇은 진입점으로 취급하며 adopt 목록에서 제외
+#   languages    : 이 preset 이 맞는 언어. default_for 에 있는 언어는 이 preset 이 기본
+#   discouraged_for : 이 언어로 이 preset 을 쓰면 init/audit 가 경고
+presets:
+  generic:
+    description: 표준 구조 그대로 (src/foundation ...). 비Python 용
+    layer_dirs: { L0: src/foundation, L1: src/platform, L2: src/features, L3: src/customization }
+    import_roots: [src, ""]          # "" = 저장소 루트 (import src.features …)
+    languages: [csharp, typescript, java, go, rust, mixed]
+    discouraged_for: [python]        # `import platform` 이 stdlib 인지 src/platform 인지 구분 불가
+  python-package:
+    description: "src/{package}/ 아래에 4계층 배치. Python 기본"
+    layer_dirs: { L0: "src/{package}/foundation", L1: "src/{package}/platform",
+                  L2: "src/{package}/features", L3: "src/{package}/customization" }
+    import_roots: [src, ""]
+    languages: [python]
+    default_for: [python]
+  dotnet-solution:
+    description: 계층별 프로젝트(.csproj) 분리. namespace 는 디렉터리명과 같다
+    layer_dirs: { L0: "src/{Name}.Foundation", L1: "src/{Name}.Platform",
+                  L2: "src/{Name}.Features", L3: "src/{Name}.Customization" }
+    import_roots: [src, ""]
+    languages: [csharp]
+    default_for: [csharp]
+  sveltekit:
+    description: "routes 는 L2 진입점, lib 아래에 계층 배치"
+    layer_dirs: { L0: src/lib/foundation, L1: src/lib/platform,
+                  L2: src/lib/features, L3: src/lib/customization }
+    import_roots: [src, ""]
+    aliases: { "$lib": src/lib }
+    entry_dirs: [src/routes]
+    languages: [typescript]
+    notes: "src/routes 는 L2(features) 의 얇은 진입점으로 취급. 비즈니스 로직 금지."
+
+# AI 작업 순서 원칙 (Structure Standard §6)
+change_resolution_order: [L2, L3, L1, L0]   # 가능하면 낮은 영향도에서 해결

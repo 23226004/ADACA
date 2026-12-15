@@ -129,7 +129,7 @@ python -m tools.verify_release . --wheel dist/autodocs-0.1.0-py3-none-any.whl
 
 `verify_release`와 휠·소스 배포본 빌드는 같은 사전 검사를 실행한다. 기본판과 `standard/versions/index.yaml`에 등록된 이전 판의 문서 템플릿을 모두 렌더링한다. 조건부·선택 문서도 포함한다. 필수 제목이나 포인터의 `$context_path`가 빠지면 오류에 표시된 판과 템플릿을 확인한다.
 
-이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 예를 들어 `python -m tools.build_standard_index versions/previous`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
+이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 원본에서는 `python -m tools.build_standard_index versions/0.1.0`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
 
 파생판은 검증한 원본 체크아웃에서 별도 디렉터리에 만든다. `<edition>`에는 파생판 마켓플레이스 이름을 쓴다. 원본과 파생판의 기존 파일은 보존한다. 설치 자료가 가리키는 저장소와 실제 배포 대상을 게시 전에 확인한다.
 
@@ -140,7 +140,7 @@ python -m tools.verify_release ../candidate --upstream .
 
 ### 프로젝트가 채택한 표준으로 검사하기
 
-`init`과 `adopt`는 새 프로젝트 마커에 배포판(`standard_edition`), 버전(`standard_version`), SHA-256 지문(`standard_digest`)을 기록한다. 이후 네 명령은 마커가 지정한 표준을 사용한다. 이전 마커는 그대로 유지한다. 지문이 없는 마커는 최초 채택 당시의 파일 내용까지 확인할 수 없다.
+`init`과 `adopt`는 새 프로젝트 마커에 배포판(`standard_edition`), 버전(`standard_version`), SHA-256 지문(`standard_digest`)을 기록한다. 이후 `init`, `adopt`, `audit`, `check`, `workflow`와 훅은 마커가 지정한 표준을 사용한다. 이전 마커는 그대로 유지한다. 지문이 없는 마커는 최초 채택 당시의 파일 내용까지 확인할 수 없다.
 
 요청한 버전이 없거나 지문이 다르면 CLI가 종료 코드 2로 멈춘다. 해당 버전의 원본 묶음을 복원하거나 `manifest.yaml`을 포함한 원본 디렉터리를 지정해 다시 검사한다.
 
@@ -148,7 +148,10 @@ python -m tools.verify_release ../candidate --upstream .
 autodocs --standard /path/to/original/standard --root /path/to/project check --json
 ```
 
-여러 버전을 함께 제공하려면 [D-07의 색인 생성 및 전환 절차](standard/DECISIONS.md#d-07-표준-버전-관리)를 따른다.
+새 프로젝트는 표준 **0.2.0**을 사용한다. 원본 배포판에서는 PR #5의 0.1.0과 당시 한·영 가이드를 함께 제공한다. PR #4의 0.1.0은 지문이 달라 원본을 따로 지정해야 한다. 기존 마커는 자동 전환하지 않는다.
+
+- [D-07 복구와 수동 전환](standard/DECISIONS.md#복구와-수동-전환)에서 원본 확보, 복사본 검증과 되돌리기 절차를 확인할 수 있다.
+- [ADR-001 한국어](docs/adr/ADR-001.md) · [English](docs/adr/ADR-001.en.md)에 배포판별 지원 범위와 두 원본 지문을 기록했다. 엔진·휠·플러그인 버전은 독립적으로 관리한다.
 
 ## 문서 안내
 
@@ -170,7 +173,7 @@ autodocs --standard /path/to/original/standard --root /path/to/project check --j
 | 요구사항 | `docs/requirements/requirements.md` | 엔진이 만족해야 하는 요구 |
 | 변경 이력 | `CHANGELOG.md` | 버전별 변경 |
 
-이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.1.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
+이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.2.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
 
 ## 영감을 받은 곳 / Inspiration
 

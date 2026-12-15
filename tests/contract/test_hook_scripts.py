@@ -119,9 +119,13 @@ def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypat
     project = tmp_path / "project"
     project.mkdir()
     for folder in ("bin", "src", "standard", "hooks"):
-        shutil.copytree(REPO / folder, plugin / folder)
+        shutil.copytree(REPO / folder, plugin / folder, ignore=shutil.ignore_patterns("versions"))
     monkeypatch.setattr(sys.modules[__name__], "HOOKS", plugin / "hooks")
     base = plugin / "standard"
+    entry = yaml_io.load(base / "manifest.yaml")
+    entry["standard"].pop("supported_versions", None)
+    entry["standard"]["version"] = "hooks-old"
+    yaml_io.dump(entry, base / "manifest.yaml")
     compliance = base / "sections/compliance.yaml"
     data = yaml_io.load(compliance)
     data["marker"]["path"] = "config/pinned.yaml"
@@ -131,11 +135,10 @@ def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypat
                    capture_output=True, check=True)
     shutil.copytree(base, plugin / "original")
     (plugin / "original").rename(base / "original")
-    edition = yaml_io.load(base / "manifest.yaml")["standard"]["edition"]
-    yaml_io.dump({"versions": [{"edition": edition, "version": "0.1.0", "path": "original"}]},
+    edition = entry["standard"]["edition"]
+    yaml_io.dump({"versions": [{"edition": edition, "version": "hooks-old", "path": "original"}]},
                  base / "versions/index.yaml")
-    entry = yaml_io.load(base / "manifest.yaml")
-    entry["standard"]["version"] = "0.2.0"
+    entry["standard"]["version"] = "hooks-new"
     yaml_io.dump(entry, base / "manifest.yaml")
     docs = yaml_io.load(base / "sections/docs.yaml")
     docs["types"]["project_context"]["path"] = "future.md"
@@ -145,7 +148,7 @@ def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypat
     env = {"CLAUDE_PLUGIN_DATA": str(tmp_path / "data"), "AUTODOCS_STANDARD_DIR": "/invalid"}
     code, out, err = run_hook("session_start.py", payload, env)
     assert code == 0 and not err and "state: compliant" in out
-    assert f"{edition} 0.1.0" in out and "docs/context/project-context.md" in out and "future.md" not in out
+    assert f"{edition} hooks-old" in out and "docs/context/project-context.md" in out and "future.md" not in out
     (project / "README.md").unlink()
     code, out, err = run_hook("stop.py", payload, env)
     assert code == 0 and not err and "C01" in out
@@ -153,4 +156,4 @@ def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypat
     payload["tool_input"] = {"file_path": str(project / "docs/context/project-context.md")}
     for hook in ("session_start.py", "post_write.py", "stop.py"):
         code, out, err = run_hook(hook, payload, env)
-        assert code == 0 and not out and "0.1.0" in err and "--standard" in err
+        assert code == 0 and not out and "hooks-old" in err and "--standard" in err

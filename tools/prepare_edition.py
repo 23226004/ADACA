@@ -8,6 +8,8 @@ import shutil
 from dataclasses import asdict
 from pathlib import Path
 
+from autodocs.features import profile
+from autodocs.foundation import safe_path
 from autodocs.platform import standard, versions, yaml_io
 from tools.verify_release import read, require, verify
 
@@ -32,6 +34,8 @@ def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
     ref = versions.fingerprint(base)
     require(ref.edition == "adaca" and edition != ref.edition, "원본·파생판 식별자를 확인하세요")
     entry = yaml_io.load(source / "standard/manifest.yaml")
+    # 파생판의 지원 이력은 원본의 같은 번호로 대체할 수 없다.
+    entry["standard"].pop("supported_versions", None)
     entry["standard"].update(edition=edition, upstream=asdict(ref),
                              allowed_differences=["edition", "adapters", "guides.ui", "contexts.ui"])
     adapters = base["adapters"]
@@ -61,6 +65,17 @@ def compare(source: Path, target: Path) -> None:
     require(not differences, f"공통 파일 해시 불일치: {differences}")
 
 
+def write_candidate_marker(downstream: Path, out: Path) -> None:
+    previous = standard.load_manifest(downstream / "standard")
+    data = yaml_io.load(safe_path(downstream, versions.marker_path(previous)), manifest=True)
+    candidate = standard.load_manifest(out / "standard")
+    marker = profile.pinned(data, versions.fingerprint(candidate))
+    profile.from_dict(candidate, marker)
+    path = safe_path(out, versions.marker_path(candidate))
+    require(not path.exists(), f"후보 마커 경로가 기존 파일과 충돌합니다: {path}")
+    yaml_io.dump(marker, path)
+
+
 def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
     verify(source)
     market = json.loads(read(downstream / ".claude-plugin/marketplace.json"))
@@ -70,10 +85,10 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
     for root in (source, downstream):
         require(not out.resolve().is_relative_to(root.resolve()), "출력은 입력 저장소 밖에 지정하세요")
     out.mkdir(parents=True, exist_ok=False)
-    for name in (*COMMON, "tools", "tests", ".standard", "docs/context", "docs/architecture",
+    for name in (*COMMON, "tools", "tests", "docs/context", "docs/architecture",
                  "docs/requirements", "docs/proposals", "docs/adr", "docs/releases"):
         shutil.copytree(source / name, out / name, ignore=IGNORE)
-    for name in ("pyproject.toml", "hatch_build.py", "uv.lock", "standard/DECISIONS.md",
+    for name in ("pyproject.toml", "hatch_build.py", "uv.lock", "standard/DECISIONS.md", ".gitattributes",
                  "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CHANGELOG.md", ".gitignore"):
         shutil.copy2(source / name, out / name)
     for name in INSTALL:
@@ -97,6 +112,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
     (out / rel).write_text(skill, encoding="utf-8")
     context = out / "docs/context/project-context.md"
     context.write_text(read(context).replace("adaca-workflow", CORE_SKILL), encoding="utf-8")
+    write_candidate_marker(downstream, out)
     verify(out)
     compare(source, out)
 

@@ -47,6 +47,17 @@ def index_entries(default: dict, rows: object) -> dict[tuple[str, str], dict]:
     return entries
 
 
+def verify_support(default: dict, entries: dict[tuple[str, str], dict]) -> None:
+    """배포 시 색인을 독립적인 지원 약속과 대조한다. 재생성으로 기존 지문을 바꿀 수 없다."""
+    edition, _ = identity(default["standard"])
+    for version, digest in default["standard"].get("supported_versions", {}).items():
+        key = edition, version
+        if key not in entries:
+            raise ManifestInvalid(f"{INDEX} — 지원 버전 누락: {key}")
+        if entries[key].get("digest") != digest:
+            raise ManifestInvalid(f"{INDEX} — {key} 지문이 standard.supported_versions와 다릅니다")
+
+
 def read_index(default: dict, *, optional: bool = False) -> dict[tuple[str, str], dict]:
     path = safe_path(Path(default["_dir"]), INDEX)
     if not path.exists() and not path.is_symlink():
@@ -123,8 +134,10 @@ def resolve(default: standard.Entry, wanted: tuple[str, str], expected: str | No
     """색인의 경로와 실제 표준의 식별자, 고정 마커 경로, 내용 지문을 함께 대조한다."""
     base = default.manifest
     indexed = None
+    supported = None
     try:
-        if identity(base["standard"]) == wanted:
+        current = identity(base["standard"])
+        if current == wanted:
             selected = default.complete()
         else:
             row = read_index(base).get(wanted)
@@ -132,10 +145,20 @@ def resolve(default: standard.Entry, wanted: tuple[str, str], expected: str | No
                 raise ManifestInvalid(f"{INDEX}에 해당 배포판과 버전이 없습니다")
             selected = load_archive(base, row["path"])
             indexed = row.get("digest")
+            if wanted[0] == current[0]:
+                # 기본판 전체를 읽지 않고 선택한 판의 지원 지문만 확인한다.
+                pins = base["standard"].get("supported_versions", {})
+                if not isinstance(pins, dict):
+                    raise ManifestInvalid("standard.supported_versions는 매핑이어야 합니다")
+                if wanted[1] in pins:
+                    supported = pins[wanted[1]]
+                    if not isinstance(supported, str):
+                        raise ManifestInvalid(f"standard.supported_versions[{wanted[1]}] 지문 오류")
         if identity(selected["standard"]) != wanted:
             raise ManifestInvalid(f"{INDEX}와 실제 표준의 식별자가 다릅니다: {identity(selected['standard'])}")
         ref = fingerprint(selected)
-        for source, value in ((INDEX, indexed), ("standard_digest", expected)):
+        for source, value in ((INDEX, indexed), ("standard.supported_versions", supported),
+                              ("standard_digest", expected)):
             if value is not None and value != ref.digest:
                 raise ManifestInvalid(f"{source} SHA-256 지문 불일치 (기대 {value}, 실제 {ref.digest})")
         return selected, ref

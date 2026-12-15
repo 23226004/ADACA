@@ -1,0 +1,4 @@
+# The release digest covers the original YAML, template and guide bytes.
+standard/**/*.yaml text eol=lf
+standard/**/*.md text eol=lf
+docs/guides/*.md text eol=lf

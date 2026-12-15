@@ -75,6 +75,8 @@
 
 ## D-07. 표준 버전 관리
 
+**2026-12-15 · 표준 0.2.0** — [ADR-001 한국어](../docs/adr/ADR-001.md) · [English](../docs/adr/ADR-001.en.md)에 버전 변경 기준과 이전 묶음의 지원 범위를 기록했다. 아래 절차는 현재 구현을 설명한다.
+
 **2026-12-14 · AC-04 구현** — 같은 엔진과 프로젝트 파일에서 기본판이 바뀌어도 채택한 규칙을 적용한다. 배포 때 이미 사용한 배포판·버전 조합에 다른 내용을 넣지 않는다. 파일 형식 번호는 `schema_version`, 규칙 묶음의 식별자는 `standard.edition`과 `standard.version`이다.
 
 ### 버전 선택
@@ -87,14 +89,14 @@
 
 단계 가이드를 사용하는 버전을 보관할 때 해당 버전의 `docs/guides/`도 이전 표준 디렉터리의 `guides/`로 복사한다. 소스·휠에서 선언한 외부 가이드는 모두 `guides/<파일명>`으로 지문에 포함한다. `python -m tools.verify_release .`은 색인에 등록된 이전 버전의 가이드와 지문도 확인한다.
 
-아래 예시는 새 기본판 옆에 이전 표준 디렉터리 전체를 `standard/versions/previous/`로 복사해 둔 경우다. 각 디렉터리는 자체 진입점, 영역 파일, 템플릿과 동봉 가이드를 가진다. 이전 버전이 없으면 색인을 생략할 수 있다.
+원본의 `standard.supported_versions`는 PR #5의 0.1.0 지문을 고정한다. 실제 입력은 `standard/versions/0.1.0/`의 진입점, 영역 파일, 템플릿과 당시 가이드다. 지문을 보존하도록 Git에서 원본 파일의 줄바꿈을 LF로 고정한다. 아래 명령은 원본 체크아웃에서 실행한다. 지원하는 이전 버전이 없는 배포판은 색인을 생략할 수 있다.
 
 ```bash
-PYTHONPATH=src python tools/build_standard_index.py --standard standard versions/previous > standard/versions/index.yaml.new &&
+PYTHONPATH=src python tools/build_standard_index.py --standard standard versions/0.1.0 > standard/versions/index.yaml.new &&
   mv standard/versions/index.yaml.new standard/versions/index.yaml
 ```
 
-여러 디렉터리는 공백으로 구분해 모두 넘긴다. [색인 생성기](../tools/build_standard_index.py)는 중복 식별자, 마커 위치 차이와 실행할 수 없는 검사를 거부한다. 생성한 `versions` 목록의 항목은 `edition`, `version`, `path`, `digest`를 갖는다. 엔진은 선택한 디렉터리의 실제 식별자와 지문을 대조한다.
+여러 디렉터리는 공백으로 구분해 모두 넘긴다. 지원 선언과 다른 지문을 가진 묶음이나 누락된 판은 색인을 다시 만들어도 차단한다. 지원 종료는 대상과 대체 경로, 복구 자료를 명시한 별도 결정이 필요하다. [색인 생성기](../tools/build_standard_index.py)는 중복 식별자, 마커 위치 차이와 실행할 수 없는 검사를 거부한다. 생성한 `versions` 목록의 항목은 `edition`, `version`, `path`, `digest`를 갖는다. 엔진은 선택한 디렉터리의 실제 식별자와 지문을 대조한다.
 
 지문은 진입점, 참조한 영역 파일과 템플릿, 표준 루트의 `guides/` 및 `docs/guides/`에 동봉한 Markdown 파일의 원본 바이트를 대상으로 한다. 각 파일의 상대 경로를 정렬한 뒤 UTF-8 경로, NUL 한 바이트, 파일의 SHA-256 해시 32바이트를 순서대로 이어 SHA-256을 계산한다. 결과는 소문자 16진수 64자리다. 색인, 이전 버전 트리, 별도 지문 파일은 제외한다. 지문은 내용 변화를 감지한다. 배포자의 신원을 증명하려면 별도 서명이 필요하다.
 
@@ -102,6 +104,24 @@ PYTHONPATH=src python tools/build_standard_index.py --standard standard versions
 
 - 누락·지문 불일치·미지원 형식은 판정 전에 종료 2로 멈춘다. `--override`로 건너뛸 수 없다. 원본 묶음과 색인을 복원하거나 `autodocs --standard /path/to/original/standard --root /path/to/project check --json`으로 확인한다.
 - 버전 전환은 프로젝트 복사본에서 새 표준과 신규 마커를 함께 시험한다. 이전 마커의 프로필을 보존하고 `check --json`과 파일 차이를 검토한 뒤 반영한다. 되돌릴 때는 이전 표준과 마커, 전환 중 수정한 파일을 함께 복원한다.
+
+#### 원본 0.1.0 복구
+
+1. 프로젝트의 `.standard/project.yaml`과 [ADR-001 원본 지문](../docs/adr/ADR-001.md#첫-전환의-지원-범위)을 비교한다. PR #5의 지문이면 기본 설치에 동봉된 0.1.0을 그대로 사용한다. PR #4의 지문이면 아래처럼 해당 Git 커밋이 있는 원본 체크아웃에서 별도 디렉터리에 추출한다. 같은 번호의 다른 묶음으로 지문을 바꾸지 않는다.
+2. 배포판이나 지문이 없는 이전 마커는 최초 커밋과 원본 파일을 확인한다. 출처가 불명확하면 전환을 보류한다. 검사 통과만으로 과거 내용을 입증할 수 없다.
+
+```bash
+recovery=$(mktemp -d)
+git archive 05951d584404bbff48a1250dc047cc51246bbf13 standard | tar -xf - -C "$recovery"
+autodocs --standard "$recovery/standard" --root /path/to/project check --json
+```
+
+#### 복사본에서 0.2.0으로 전환
+
+1. 원래 표준·가이드와 프로젝트 전체를 보존한다. 원본의 `check --json` 결과와 마커를 기록하고 복사본에서만 시험한다.
+2. `python -m tools.verify_release .`으로 대상 체크아웃의 배포판·버전·지문을 확인한다. 복사본의 프로필과 확장 필드를 유지하고 마커 세 필드만 해당 결과로 맞춘다. 저장소 자체의 이름·언어·프리셋을 사용자 프로젝트에 복사하지 않는다.
+3. README, 프로젝트 컨텍스트, 요구사항, 아키텍처와 DB 문서가 있으면 **현재 표준** 표기만 검토한다. CHANGELOG의 초기 이력, OpenAPI의 `info.version`, 사용자 메모는 보존한다. `check`는 본문에 남은 옛 버전 표기를 판정하지 않는다.
+4. 대상 설치로 복사본에서 `autodocs check --json`과 `autodocs workflow --tool codex --lang ko --json`을 실행한다. `edition`, `version`, `guide_root`, 파일 차이와 판정을 확인한 뒤 반영한다. 복구 시 보관한 원본을 사용해 마커와 수정 문서를 함께 되돌리고, 경로·파일 바이트와 이전 판정을 비교한다.
 
 ## D-08. Release Note 위치
 
