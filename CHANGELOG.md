@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [ADR-002](docs/adr/ADR-002.md)에 따라 엔진과 Claude Code 플러그인을 0.2.0으로 올리고 마켓플레이스의 중복 버전을 제거했다. 직전 배포 기록을 기준으로 버전 재사용을 차단하고 기존 설치 갱신·재시도·신규 설치와 이전 프로젝트 복구를 검증한다. 기존 프로젝트의 표준은 그대로 유지한다.
+
 ### Added
 
 - Claude Code 플러그인 어댑터: `.claude-plugin/plugin.json`, `bin/autodocs` 런처, `/std-init` `/std-adopt` `/std-audit` `/std-check`, `standard-workflow` 스킬, SessionStart(audit 주입)·PostToolUse(docs 문서 조언)·Stop(세션당 1회 알림) 훅. hooks.json 계약 테스트와 훅 subprocess 테스트, 실세션 검증 증거(`tests/contract/live-run.json`)와 freshness 테스트 24건

@@ -1,16 +1,16 @@
 [build-system]
-requires = ["hatchling", "pyyaml>=6"]
+requires = ["hatchling", "pyyaml>=6", "tomli>=2; python_version < '3.11'"]
 build-backend = "hatchling.build"
 
 [project]
 name = "autodocs"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI Harness Engineering Standard engine — init / adopt / audit / check"
 requires-python = ">=3.10"
 dependencies = ["pyyaml>=6"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "hatchling"]
+dev = ["pytest>=8", "hatchling", "tomli>=2; python_version < '3.11'"]
 
 [project.scripts]
 autodocs = "autodocs.cli:main"

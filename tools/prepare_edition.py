@@ -11,12 +11,13 @@ from pathlib import Path
 from autodocs.features import profile
 from autodocs.foundation import safe_path
 from autodocs.platform import standard, versions, yaml_io
+from tools import artifact_versions as artifacts
 from tools.verify_release import read, readme_version, require, verify
 
 CORE_SKILL = "adaca-core-workflow"
 COMMON = ("src/autodocs", "standard/templates", "bin", "commands", "hooks", "skills")
 INSTALL = ("README.md", "install.sh", "install.ps1", ".claude-plugin/marketplace.json", ".claude-plugin/plugin.json")
-IGNORE = shutil.ignore_patterns("*.pyc", "__pycache__", ".DS_Store", ".pytest_cache")
+IGNORE = shutil.ignore_patterns("*.pyc", "__pycache__", ".DS_Store", ".pytest_cache", "release-baseline.json")
 
 
 def hashes(root: Path) -> dict[str, str]:
@@ -109,7 +110,48 @@ def write_candidate_marker(downstream: Path, out: Path) -> None:
     yaml_io.dump(marker, path)
 
 
-def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
+def prepare_installation(source: Path, downstream: Path, out: Path, previous_ref: str | None,
+                         plugin_version: str | None) -> None:
+    """마켓 이름·URL·작성자는 대상 저장소에서, 직전 지문은 해당 배포판 이력에서 가져온다."""
+    baseline = downstream / artifacts.BASELINE
+    if previous_ref or not baseline.is_file():
+        require((downstream / ".git").exists(), "최초 기준은 직전 배포 커밋이 있는 Git 체크아웃에서 추출하세요")
+        prior = artifacts.historical(downstream, previous_ref or "origin/main")
+        (out / artifacts.BASELINE).write_text(json.dumps(prior, indent=2) + "\n", encoding="utf-8")
+    else:
+        shutil.copy2(baseline, out / artifacts.BASELINE)
+
+    market = json.loads(read(out / artifacts.MARKET))
+    plugin = json.loads(read(out / artifacts.PLUGIN))
+    entry, = market["plugins"]
+    if plugin_version is not None:
+        plugin["version"] = plugin_version
+    elif "version" in entry:  # ADR-002 첫 전환. 이후에는 배포판 자체 버전을 유지한다.
+        plugin["version"] = artifacts.plugin_version(source)
+    entry.pop("version", None)
+    for path, data in ((artifacts.MARKET, market), (artifacts.PLUGIN, plugin)):
+        (out / path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # 기존 팀 설정과 명령은 보존하고 공통 갱신 안내만 동기화한다.
+    start, end = "<!-- artifact-upgrade -->", "<!-- /artifact-upgrade -->"
+    original = read(source / "README.md")
+    block = original[original.index(start):original.index(end) + len(end)]
+    path = out / "README.md"
+    text = read(path)
+    if start in text:
+        require(text.count(start) == text.count(end) == 1 and text.index(start) < text.index(end),
+                "README.md: 설치 갱신 안내 범위 오류")
+        text = text[:text.index(start)] + block + text[text.index(end) + len(end):]
+    else:
+        heading = "### CLI 로 (플러그인 없이, CI 등)"
+        require(text.count(heading) == 1, "README.md: CLI 설치 안내 위치를 확인하세요")
+        text = text.replace(heading, block + "\n\n" + heading)
+    old = ". 새 버전을 배포할 때는 `plugin.json` 과 `marketplace.json` 의 `version` 을 올려야 기존 사용자에게 반영된다."
+    path.write_text(text.replace(old, "."), encoding="utf-8")
+
+
+def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
+            previous_ref: str | None = None, plugin_version: str | None = None) -> None:
     verify(source)
     market = json.loads(read(downstream / ".claude-plugin/marketplace.json"))
     require(market["name"] == edition, "파생판 마켓플레이스 이름 불일치")
@@ -127,6 +169,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str) -> None:
     for name in INSTALL:
         (out / name).parent.mkdir(exist_ok=True)
         shutil.copy2(downstream / name, out / name)
+    prepare_installation(source, downstream, out, previous_ref, plugin_version)
     for rel, text in content.items():
         (out / rel).parent.mkdir(exist_ok=True, parents=True)
         (out / rel).write_text(text, encoding="utf-8")
@@ -162,5 +205,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=Path.cwd())
     parser.add_argument("--edition", required=True)
+    parser.add_argument("--previous-ref", help="파생판 직전 배포 커밋. 첫 전환의 기본값은 origin/main")
+    parser.add_argument("--plugin-version", help="파생판이 별도로 올릴 플러그인 버전")
     args = parser.parse_args()
-    prepare(args.source, args.downstream, args.output, args.edition)
+    prepare(args.source, args.downstream, args.output, args.edition,
+            previous_ref=args.previous_ref, plugin_version=args.plugin_version)

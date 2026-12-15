@@ -1,0 +1,166 @@
+"""ADR-002 실설치 회귀 검사. 신뢰하는 두 Git 커밋을 임시 환경에서만 빌드하고 실행한다."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from autodocs.platform import yaml_io
+from tools import artifact_versions as artifacts
+from tools.verify_release import require, verify, verify_wheel
+
+
+def run(*cmd, cwd: Path, env: dict) -> str:
+    result = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(f"{cmd[0]} {cmd[1]} (exit {result.returncode}): {(result.stderr or result.stdout)[-800:]}")
+    return result.stdout.strip()
+
+
+def probe(command, tool, expected, work, env):
+    """기존 프로젝트의 고정 버전과 분리해 기본판 자체와 실제 조회 결과를 확인한다."""
+    work.mkdir()
+    run(*command, "init", "--name", "probe", "--kind", "cli", "--language", "python", cwd=work, env=env)
+    marker = yaml_io.load(work / ".standard/project.yaml")
+    for field in ("standard_edition", "standard_version", "standard_digest"):
+        require(marker[field] == expected[field], f"{tool} 설치본 {field} 불일치")
+    empty = work / "empty"
+    empty.mkdir()
+    view = json.loads(run(*command, "workflow", "--tool", tool, "--json", cwd=empty, env=env))
+    require((view["edition"], view["version"]) == (marker["standard_edition"], marker["standard_version"]),
+            f"{tool} 기본판 불일치")
+    require([s["stage"] for s in view["stages"]] == ["PLAN", "DESIGN", "DO", "CHECK", "ANALYSIS"],
+            f"{tool} 단계 조회 실패")
+    view.pop("guide_root")
+    return view
+
+
+def wheel_trials(tmp, old, new, expected, env):
+    wheels = {}
+    for src in (old, new):
+        dist = tmp / ("wheel-" + src.name)
+        run(sys.executable, "-m", "hatchling", "build", "-t", "wheel", "-d", dist, cwd=src, env=env)
+        wheels[src], = dist.glob("*.whl")
+    verify_wheel(new, wheels[new], verify(new))
+    results = []
+    for mode in ("upgrade", "fresh"):
+        venv = tmp / mode
+        run(sys.executable, "-m", "venv", venv, cwd=tmp, env=env)
+        scripts = venv / ("Scripts" if os.name == "nt" else "bin")
+        py = scripts / ("python.exe" if os.name == "nt" else "python")
+        cli = scripts / ("autodocs.exe" if os.name == "nt" else "autodocs")
+        run("uv", "pip", "install", "--offline", "--python", py, "pyyaml", cwd=tmp, env=env)
+        legacy = tmp / "legacy"
+        for index, src in enumerate((old, new, new) if mode == "upgrade" else (new,)):
+            run(py, "-m", "pip", "install", "--no-index", "--no-deps", "--upgrade", wheels[src], cwd=tmp, env=env)
+            version = run(py, "-c", "import autodocs; print(autodocs.__version__)", cwd=tmp, env=env)
+            require(version == artifacts.engine_version(src), f"{mode}: 설치된 엔진 {version} 불일치")
+            if src == old:
+                legacy.mkdir()
+                run(cli, "init", "--name", "legacy", "--kind", "cli", "--language", "python", cwd=legacy, env=env)
+                before = files(legacy)
+            else:
+                results.append(probe([cli], "codex", expected, tmp / f"{mode}-{index}", env))
+                if mode == "upgrade":
+                    report = json.loads(run(cli, "--standard", old / "standard", "check", "--json",
+                                            cwd=legacy, env=env))
+                    require(report["state"] == "compliant" and report["ok"], "이전 표준 복구 실패")
+                    require(files(legacy) == before, "이전 프로젝트 복구 중 파일 변경")
+    require(results[0] == results[1] == results[2], "휠 갱신·재시도·신규 설치 조회 불일치")
+
+
+def files(root):
+    return {f.relative_to(root): f.read_bytes() for f in root.rglob("*") if f.is_file()}
+
+
+def plugin_trials(tmp, repo, previous, candidate, new, expected, scope, env):
+    """Git 마켓플레이스의 설치 캐시를 검사한다. 로컬 폴더 직접 로딩을 허용하지 않는다."""
+    store = tmp / "store.git"
+    alias = "https://example.invalid/isolated/autodocs.git"
+    env = dict(env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{store.as_uri()}.insteadOf",
+               GIT_CONFIG_VALUE_0=alias, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
+               DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_TELEMETRY="1")
+
+    def git(*args):
+        return run("git", *args, cwd=tmp, env=env)
+
+    git("clone", "--bare", "--no-hardlinks", "--quiet", repo, store)
+    ref = "refs/heads/upgrade-test"
+    git("-C", store, "update-ref", ref, previous)
+    git("-C", store, "symbolic-ref", "HEAD", ref)
+    require(git("ls-remote", alias, "HEAD").split()[0] == previous, "격리 Git 원본 확인 실패")
+    market = expected["standard_edition"]
+    plugin = "autodocs@" + market
+    version = artifacts.plugin_version(new)
+    results = []
+    for mode in ("upgrade", "fresh"):
+        home = tmp / ("claude-" + mode)
+        project = home / "project"
+        project.mkdir(parents=True)
+        profile = dict(env, HOME=str(home), USERPROFILE=str(home), CLAUDE_CONFIG_DIR=str(home / "config"))
+
+        def claude(*args):
+            return run("claude", "plugin", *args, cwd=project, env=profile)
+
+        def installed(wanted, commit):
+            registry = home / "config/plugins/known_marketplaces.json"
+            entry = json.loads(registry.read_text(encoding="utf-8"))[market]
+            checkout = Path(entry["installLocation"]).resolve()
+            require(checkout.is_relative_to(home) and entry["source"]["source"] == "git" and
+                    git("-C", checkout, "rev-parse", "HEAD") == commit, "마켓플레이스 커밋 불일치")
+            row, = [i for i in json.loads(claude("list", "--json")) if i["id"] == plugin and i["scope"] == scope]
+            path = Path(row["installPath"]).resolve()
+            require(path.is_relative_to(home) and row["enabled"] and not row.get("readFromFolder"),
+                    "격리된 Git 설치 캐시가 필요합니다")
+            require(row["version"] == wanted == artifacts.plugin_version(path), f"플러그인 갱신 누락: {row['version']}")
+            return path
+
+        claude("marketplace", "add", alias, "--scope", scope)
+        claude("install", plugin, "--scope", scope)
+        if mode == "upgrade":
+            installed(artifacts.plugin_version(tmp / "old"), previous)
+            git("-C", store, "update-ref", ref, candidate)
+        for step in range(2 if mode == "upgrade" else 1):
+            if mode == "upgrade":
+                claude("marketplace", "update", market)
+                claude("update", plugin, "--scope", scope, "--json")
+            path = installed(version, candidate)
+            require(artifacts.snapshot(path, candidate)["plugin"] == artifacts.snapshot(new, candidate)["plugin"],
+                    "플러그인 설치 내용 불일치")
+            results.append(probe([sys.executable, path / "bin/autodocs"], "claude", expected,
+                                 home / f"probe-{step}", profile))
+    require(results[0] == results[1] == results[2], "플러그인 갱신·재시도·신규 설치 조회 불일치")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--previous", required=True, help="직전 배포 커밋 또는 태그")
+    parser.add_argument("--candidate", default="HEAD", help="검사할 커밋 (작업 폴더 변경 제외)")
+    parser.add_argument("--scope", choices=("user", "project"), default="user")
+    args = parser.parse_args()
+    repo = Path.cwd()
+    env = {k: v for k, v in os.environ.items() if k not in
+           ("VIRTUAL_ENV", "PYTHONPATH", "AUTODOCS_STANDARD_DIR", "AUTODOCS_STRICT", "PYTHONHOME")}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PIP_DISABLE_PIP_VERSION_CHECK="1", PIP_NO_INDEX="1")
+    with TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir).resolve()
+        old, new = tmp / "old", tmp / "new"
+        previous = artifacts.export_commit(repo, args.previous, old)
+        candidate = artifacts.export_commit(repo, args.candidate, new)
+        require(artifacts.snapshot(old, previous) == json.loads((new / artifacts.BASELINE).read_text(encoding="utf-8")),
+                "직전 배포 커밋과 기록 불일치")
+        verify(new)
+        marker = yaml_io.load(new / ".standard/project.yaml")
+        wheel_trials(tmp, old, new, marker, env)
+        plugin_trials(tmp, repo, previous, candidate, new, marker, args.scope, env)
+        print(f"PASS {marker['standard_edition']} {previous} -> {candidate} scope={args.scope} "
+              f"engine={artifacts.engine_version(new)} plugin={artifacts.plugin_version(new)} "
+              "wheel+plugin upgrade/retry/fresh, legacy recovery")
+
+
+if __name__ == "__main__":
+    main()
