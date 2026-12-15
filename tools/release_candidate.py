@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from autodocs.platform import yaml_io
-from tools import artifact_versions, release_files, supply_history
+from tools import artifact_versions, release_files, supply_history, supply_ledger
 from tools.verify_release import ARTIFACT_ERRORS, require, verify, verify_sdist, verify_wheel
 
 
@@ -164,7 +164,12 @@ def candidate(repo: Path, sha: str, repository: str, edition: str, output: Path,
         if fingerprints["engine"]["version"] == baseline["engine"]["version"]:
             require(recheck, "같은 버전 재발행 금지 — 최초 발행본을 재검증하세요")
             if approvals is not None:
-                approval, _ = supply_history.load_approval(approvals, repo, "engine", previous)
+                if approvals.is_file():
+                    with supply_ledger.transaction(approvals, repo) as db:
+                        approval = supply_ledger.read(db)["delivered"]["engine"]
+                    require(approval["commit"] == previous, "직전 엔진 승인 변경")
+                else:
+                    approval, _ = supply_history.load_approval(approvals, repo, "engine", previous)
                 require(original_record_sha256 == approval["record_sha256"], "최초 승인 SHA-256 불일치")
             return _original(repo, previous, tmp / "original", output, repository, edition, original_record_sha256)
         require(original_record_sha256 is None, "최초 발행 기록은 같은 버전 재검증에만 사용하세요")
@@ -221,7 +226,7 @@ def main() -> int:
     parser.add_argument("--channel", choices=("both", "engine"), default="both")
     parser.add_argument("--original-record-sha256", help="같은 버전 재검사 시 보존한 release.json의 해시")
     parser.add_argument("--recheck", action="store_true", help="게시 직전 기존 후보를 읽기 전용으로 재검증")
-    parser.add_argument("--supply-approvals", type=Path, help="직전 공급 승인 디렉터리")
+    parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
     parser.add_argument("--verify-original", action="store_true", help="기존 발행 파일만 읽기 전용으로 검증")
     args = parser.parse_args()
     try:

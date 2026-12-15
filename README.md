@@ -161,9 +161,9 @@ Keep published files immutable. After a receipt-only refresh point to the origin
 <a id="supply-history"></a>
 #### 과거 공급본 확인 / Verifying a previous delivery
 
-위 예시는 목록 도입 전 0.1.0에서 처음 전환할 때 사용한다. 직전 공급본이 v2이면 `tools.artifact_versions`, `tools.check_upgrade`, `tools.release_candidate`(후보 생성과 재검사), `tools.prepare_edition`에 `--supply-approvals "$APPROVALS"`를 추가한다. 승인 담당이 별도로 관리하는 저장소 밖의 읽기 전용 사본을 사용한다. 원본 기록이나 승인이 빠지면 작업을 중단한다.
+위 예시는 목록 도입 전 0.1.0에서 처음 전환할 때 사용한다. 직전 공급본이 v2이면 `tools.artifact_versions`, `tools.check_upgrade`, `tools.release_candidate`(후보 생성과 재검사), `tools.prepare_edition`에 `--supply-approvals "$APPROVALS"`를 추가한다. 승인 담당이 관리하는 저장소 밖의 최신 SQLite 이력 파일을 읽기 전용으로 연다. 아래 디렉터리 형식은 오프라인 대조에만 사용한다. 원본 기록이나 승인이 빠지면 작업을 중단한다.
 
-The commands above cover the initial transition from unmarked 0.1.0. For each v2 delivery, add `--supply-approvals "$APPROVALS"` to receipt generation, upgrade checks, candidate build and recheck, and edition preparation. Use a trusted, read-only export outside the input repositories. Stop if evidence is missing.
+The commands above cover the initial transition from unmarked 0.1.0. For each v2 delivery, add `--supply-approvals "$APPROVALS"` to receipt generation, upgrade checks, candidate build and recheck, and edition preparation. Use the current SQLite ledger outside the input repositories in read-only mode. The directory format below is for offline comparisons only. Stop if evidence is missing.
 
 | 파일 / File | 승인 담당이 제공하는 값 / Required inputs |
 |---|---|
@@ -179,6 +179,47 @@ python -m tools.release_candidate --verify-original --commit "$PUBLISHED" \
   --repository "$REPOSITORY" --edition "$EDITION" --output "$ORIGINAL" \
   --original-record-sha256 "$APPROVED_SHA256"
 ```
+
+#### 채널 승인과 실제 공급 확인 / Channel approvals and delivery confirmation
+
+[승인 도구](tools/manage_supply.py)는 외부로 파일을 보내지 않는다. 배포판마다 저장소 밖의 전용 디렉터리에 하나의 SQLite 파일을 둔다. 승인 담당만 쓰고 후보 검증 환경에는 읽기 권한만 준다. `APPROVALS`는 이 파일의 절대경로다. 직전 공급을 별도로 확인한 무표기 0.1.0에서 한 번만 초기화한다. 이후에는 항상 같은 파일을 사용한다.
+
+The [operator tool](tools/manage_supply.py) never publishes files. Use a single SQLite file in a private directory per edition outside the checkout. Only the release operator writes to it. Give candidate verifiers read access. Set `APPROVALS` to its absolute path. Initialize once from independently confirmed unmarked 0.1.0 deliveries. Keep using the same authoritative file.
+
+```sh
+python -m tools.manage_supply --ledger "$APPROVALS" init \
+  --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN"
+python -m tools.manage_supply --ledger "$APPROVALS" status
+```
+
+1. `status`의 `delivered`에서 대상 단위의 `approval_id`를 검증 전에 `PREVIOUS_ID`로 고정한다. `pending`은 공급을 확인하기 전까지 기준에 포함하지 않는다. 동시 공급도 엔진과 플러그인에 각각 승인한다.
+2. 엔진 또는 동시 공급은 검증한 네 파일 중 `release.json`을 사용한다. 플러그인 단독 공급은 아래 첫 명령으로 별도 기록을 만든다. 기록을 검토한 후 원본 파일과 독립적으로 확인한 해시를 `RECORD`와 `RECORD_SHA256`에 넣는다.
+3. `approve`가 반환한 `approval_id`와 실행별 고유한 `ATTEMPT`로 권한을 요청한다. `begin`의 종료 코드가 0이고 `granted`가 참일 때만 그 실행이 외부 공급을 한 번 시도한다. 중복 요청은 종료 코드 3이다.
+
+Capture the unit's delivered approval ID before verification. Pending entries never advance the baseline. Approve each unit independently, even for a joint delivery. Use the verified engine bundle's `release.json` or create a separate plugin record with the first command below. Verify the original hash independently. Use the returned approval ID and a unique attempt ID. Only exit code 0 with `granted=true` authorizes one external attempt. Replays exit with code 3.
+
+```sh
+# 플러그인 단독 공급에만 사용 / Only for a plugin-only delivery
+python -m tools.manage_supply --ledger "$APPROVALS" plugin-record \
+  --commit "$COMMIT" --output "$ARCHIVE/plugin-release.json"
+
+# UNIT=engine or UNIT=plugin
+python -m tools.manage_supply --ledger "$APPROVALS" approve --unit "$UNIT" \
+  --previous-id "$PREVIOUS_ID" --record "$RECORD" --record-sha256 "$RECORD_SHA256"
+python -m tools.manage_supply --ledger "$APPROVALS" begin \
+  --approval-id "$APPROVAL_ID" --attempt "$ATTEMPT"
+```
+
+이후 명령에도 같은 `--approval-id`와 `--attempt`를 사용한다. 응답 유실 시 재발행을 멈춘다. 아래 확인값은 실제 공급처에서 독립적으로 확보한다. 원본 기록을 별도로 보존한다. 이력에 저장한 기록이 손상되면 이력 파일 옆의 `records/<record_sha256>.json`을 같은 승인 해시로 검증한다.
+
+Keep the same approval and attempt IDs for the actions below. Stop on lost responses. Obtain observations from the actual destination. Retain independent originals. If the stored record is damaged, the reader checks the sibling `records/<record_sha256>.json` against the same approved digest.
+
+| 명령 / Action | 확인할 근거와 효과 / Evidence and result |
+|---|---|
+| `uncertain` | 응답 유실, 재공급 잠금 유지 / Lost response, keep the attempt blocked. |
+| `confirm --artifacts "$OBSERVED_DIR"` | 발행처에서 가져온 소스·휠 해시 일치 시 엔진만 갱신 / Advance only the engine after both observed hashes match. |
+| `confirm --market-commit "$OBSERVED_SHA"` | 실제 마켓 커밋 일치 시 플러그인만 갱신 / Advance only the plugin after matching the observed commit. |
+| `not-delivered --reference "$EXTERNAL_AUDIT_ID"` | 담당자가 외부 미공급을 확인한 경우에만 근거를 남기고 새 시도 ID로 재개 / Operator attestation of confirmed absence permits a new attempt ID. A timeout is insufficient. |
 
 <!-- /artifact-upgrade -->
 

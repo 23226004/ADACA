@@ -180,7 +180,7 @@ def main():
     parser.add_argument("--installer-python", type=Path, action="append", help="설치 하한을 확인할 인터프리터 (반복 가능)")
     parser.add_argument("--candidate", default="HEAD", help="검사할 커밋 (작업 폴더 변경 제외)")
     parser.add_argument("--scope", choices=("user", "project"), default="user")
-    parser.add_argument("--supply-approvals", type=Path, help="직전 공급 승인 디렉터리")
+    parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
     args = parser.parse_args()
     repo = Path.cwd()
     env = {k: v for k, v in os.environ.items() if k not in
