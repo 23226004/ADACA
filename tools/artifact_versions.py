@@ -16,7 +16,7 @@ else:
 
 from autodocs.foundation import ManifestInvalid
 
-from tools import release_files
+from tools import release_files, supply_history
 
 BASELINE = release_files.BASELINE
 UNITS = ("engine", "plugin")
@@ -39,15 +39,7 @@ def _toml(path: Path) -> dict:
 
 
 def _json(path: Path) -> dict:
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ManifestInvalid(f"{path.name}: {key} 중복")
-            result[key] = value
-        return result
-
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    return supply_history.parse(path.read_bytes(), path.name)
 
 
 def engine_version(root: Path) -> str:
@@ -108,7 +100,7 @@ def _git(repo: Path, *args: str, data: bytes = b"") -> bytes:
     return result.stdout
 
 
-def export_commit(repo: Path, ref: str, out: Path) -> str:
+def export_commit(repo: Path, ref: str, out: Path, *, recorded: dict | None = None) -> str:
     """Export exact Git blobs and modes, including for pre-inventory installations."""
     commit = _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
     out.mkdir()
@@ -118,6 +110,11 @@ def export_commit(repo: Path, ref: str, out: Path) -> str:
             continue
         meta, path = row.split(b"\t", 1)
         mode, kind, oid = meta.split()
+        if recorded is not None:
+            name = path.decode("utf-8", errors="surrogateescape")
+            if name not in recorded:
+                continue
+            supply_history.require(mode.decode() == recorded[name]["mode"], f"Git 모드 불일치: {name}")
         if kind != b"blob" or mode not in (b"100644", b"100755"):
             raise ManifestInvalid(f"직전 배포 일반 파일 아님: {path!r}")
         # Historical trees contain decomposed filenames outside the release inventory.
@@ -125,6 +122,8 @@ def export_commit(repo: Path, ref: str, out: Path) -> str:
         if "\\" in name or ":" in name or any(p in ("", ".", "..") for p in name.split("/")):
             raise ManifestInvalid(f"Git 경로 오류: {name!r}")
         entries.append((name, mode, oid))
+    if recorded is not None:
+        supply_history.require(len(entries) == len(recorded), "기록된 Git 경로 누락")
     data = _git(repo, "cat-file", "--batch", data=b"".join(oid + b"\n" for _, _, oid in entries))
     offset = 0
     for name, mode, oid in entries:
@@ -134,6 +133,9 @@ def export_commit(repo: Path, ref: str, out: Path) -> str:
         end = offset + int(size)
         if oid != actual or kind != b"blob" or data[end:end + 1] != b"\n":
             raise ManifestInvalid(f"Git blob 불일치: {name}")
+        if recorded is not None:
+            digest = hashlib.sha256(data[offset:end]).hexdigest()
+            supply_history.require(recorded[name]["sha256"] == digest, f"Git 바이트 불일치: {name}")
         dest = out / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("xb") as f:
@@ -209,23 +211,72 @@ def receipt(root: Path) -> dict:
     return prior
 
 
-def historical(repo: Path, ref: str, plugin_ref: str | None = None) -> dict:
-    """Generate a receipt from explicitly selected supply commits, never from the candidate."""
+def read_original(repo: Path, commit: str, path: Path, digest: str, out: Path) -> dict:
+    """Reconstruct exactly the approved inventory without running an old or current selector."""
+    require = supply_history.require
+    require(re.fullmatch(r"[0-9a-f]{40}", commit), "전체 커밋 SHA 필요")
+    tree = _git(repo, "rev-parse", "--verify", commit + "^{tree}").decode().strip()
+    record = supply_history.read_record(path, digest, commit, tree)
+    files = record["files"]
+    require(export_commit(repo, commit, out, recorded=files) == commit, "Git 커밋 불일치")
+    actual = snapshot(out, commit, files)
+    for key in ("repository", "edition"):
+        require(record.get(key) == actual[key], f"{key} 불일치")
+    if record["channel"] == "plugin":
+        actual.pop("engine")
+        require(record.get("fields") == projection(out, files, "plugin")[1], "플러그인 설정 불일치")
+    for unit in UNITS:
+        if unit in actual:
+            require(record.get(unit) == actual[unit]["version"], f"{unit} 기록 버전 불일치")
+    require(record.get("fingerprints") == actual, "v2 기록 지문 불일치")
+    return record
+
+
+def _supplied(repo: Path, engine: str, plugin: str, approvals: Path | None):
+    """Return the two verified unit receipts and independent comparison rows."""
     with TemporaryDirectory() as tmp:
-        records = []
-        for i, revision in enumerate(dict.fromkeys([ref, plugin_ref or ref])):
-            root = Path(tmp) / str(i)
-            commit = export_commit(repo, revision, root)
-            record = (snapshot(root, commit) if (root / "tools/release_files.py").is_file()
-                      else _legacy(root, commit))
-            records.append(record)
-        first, last = records[0], records[-1]
-        if len(records) == 1:
-            return first
-        if any(first[k] != last[k] for k in ("edition", "repository")):
-            raise ManifestInvalid("채널 간 배포판 불일치")
-        return {"edition": first["edition"], "repository": first["repository"],
-                "engine": _unit(first, "engine"), "plugin": _unit(last, "plugin")}
+        cache = {}
+        units, rows, identity = {}, {}, None
+        for unit, ref in zip(UNITS, (engine, plugin)):
+            commit = _git(repo, "rev-parse", "--verify", "--end-of-options",
+                          ref + "^{commit}").decode().strip()
+            # A plugin can move to v2 while the engine still uses an unmarked 0.1.0.
+            entry = approvals / (unit + ".json") if approvals is not None else None
+            if entry is None or (engine != plugin and not entry.exists() and not entry.is_symlink()):
+                if commit not in cache:
+                    if _git(repo, "ls-tree", "--name-only", commit, "--", "tools/release_files.py"):
+                        raise ManifestInvalid(f"{BASELINE}: {unit} v2 외부 승인 자료 필요")
+                    root = Path(tmp) / commit
+                    export_commit(repo, commit, root)
+                    if engine_version(root) != "0.1.0" or plugin_version(root) != "0.1.0":
+                        raise ManifestInvalid(f"{BASELINE}: {unit} v2 외부 승인 자료 필요")
+                    cache[commit] = _legacy(root, commit)
+                source = cache[commit]
+                rows[unit] = None
+            else:
+                approval, path = supply_history.load_approval(approvals, repo, unit, commit)
+                digest = approval["record_sha256"]
+                key = (commit, digest)
+                if key not in cache:
+                    root = Path(tmp) / unit
+                    record = read_original(repo, commit, path, digest, root)
+                    cache[key] = (root, record)
+                root, record = cache[key]
+                rows[unit] = projection(root, record["files"], unit)
+                supply_history.match_approval(approval, record, unit, rows[unit][1])
+                source = record["fingerprints"]
+            current = {k: source[k] for k in ("repository", "edition")}
+            if identity is not None and identity != current:
+                raise ManifestInvalid("채널 간 배포판 불일치")
+            identity = current
+            units[unit] = _unit(source, unit)
+        if approvals is None and engine == plugin:
+            return source, rows
+        return {**identity, **units}, rows
+
+
+def historical(repo: Path, ref: str, plugin_ref: str | None = None, *, approvals: Path | None = None) -> dict:
+    return _supplied(repo, ref, plugin_ref or ref, approvals)[0]
 
 
 def _difference(before, after) -> str:
@@ -247,38 +298,20 @@ def _difference(before, after) -> str:
     return ", ".join(changed)
 
 
-def trusted_history(repo: Path, prior: dict, candidate: str, previous: str, plugin_previous: str | None):
-    """The caller supplies independently approved, full commit IDs for both channels."""
-    result = {}
-    with TemporaryDirectory() as tmp:
-        exported = {}
-        for unit, ref in zip(UNITS, (previous, plugin_previous if plugin_previous is not None else previous)):
-            old = _unit(prior, unit)
-            if not ref or not re.fullmatch("[0-9a-f]{40}", ref) or ref == candidate or ref != old["commit"]:
-                raise ManifestInvalid(f"{BASELINE}: {unit} 직전 배포 커밋과 기록 불일치 또는 자기 참조")
-            if ref not in exported:
-                src = Path(tmp) / ref
-                if export_commit(repo, ref, src) != ref:
-                    raise ManifestInvalid(f"{unit}: 직전 커밋 SHA 불일치")
-                identity = _identity(src)
-                if any(prior[k] != identity[k] for k in identity):
-                    raise ManifestInvalid(f"{unit}: 직전 배포판 불일치")
-                files = release_files.inventory(src) if (src / "tools/release_files.py").is_file() else None
-                exported[ref] = src, files
-            src, files = exported[ref]
-            if old["format"] == "v1":
-                if _unit(_legacy(src, ref), unit) != old:
-                    raise ManifestInvalid(f"{BASELINE}: {unit} 구형 기록 불일치")
-            if files is None:
-                if old["format"] != "v1":
-                    raise ManifestInvalid(f"{BASELINE}: {unit} v2 입력 복원 불가")
-                result[unit] = None
-                continue
-            expected = snapshot(src, ref, files)[unit]
-            if old["format"] == "v2" and expected != old:
-                raise ManifestInvalid(f"{BASELINE}: {unit} v2 기록 불일치")
-            result[unit] = projection(src, files, unit)
-    return result
+def trusted_history(repo: Path, prior: dict, candidate: str, previous: str, plugin_previous: str | None,
+                    *, approvals: Path | None = None):
+    refs = (previous, plugin_previous if plugin_previous is not None else previous)
+    for unit, ref in zip(UNITS, refs):
+        if not ref or not re.fullmatch("[0-9a-f]{40}", ref) or ref == candidate or ref != _unit(prior, unit)["commit"]:
+            raise ManifestInvalid(f"{BASELINE}: {unit} 직전 배포 커밋과 기록 불일치 또는 자기 참조")
+    expected, rows = _supplied(repo, *refs, approvals)
+    if any(prior[k] != expected[k] for k in ("repository", "edition")):
+        raise ManifestInvalid(f"{BASELINE}: 직전 배포판 불일치")
+    for unit in UNITS:
+        if _unit(prior, unit) != _unit(expected, unit):
+            kind = "구형" if rows[unit] is None else "v2"
+            raise ManifestInvalid(f"{BASELINE}: {unit} {kind} 기록 불일치")
+    return rows
 
 
 def verify(root: Path, files: dict | None = None, *, history=None, channel="both") -> None:
@@ -320,5 +353,10 @@ if __name__ == "__main__":
     parser.add_argument("repository", type=Path)
     parser.add_argument("ref", help="실제로 배포한 태그 또는 커밋")
     parser.add_argument("--plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
+    parser.add_argument("--supply-approvals", type=Path, help="후보 밖에서 관리하는 직전 공급 승인 디렉터리")
     args = parser.parse_args()
-    print(json.dumps(historical(args.repository, args.ref, args.plugin_ref), ensure_ascii=False, indent=2))
+    try:
+        prior = historical(args.repository, args.ref, args.plugin_ref, approvals=args.supply_approvals)
+    except (ManifestInvalid, OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
+        parser.exit(1, f"FAIL {exc}\n")
+    print(json.dumps(prior, ensure_ascii=False, indent=2))

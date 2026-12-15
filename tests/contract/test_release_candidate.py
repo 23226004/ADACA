@@ -34,6 +34,10 @@ def initial_supply(root):
         path = root / name
         originals[path] = path.read_bytes()
         path.write_bytes(originals[path].replace(b'0.2.0', b'0.1.0', 1))
+    # A real unmarked 0.1.0 supply predates the inventory module.
+    selector = root / "tools/release_files.py"
+    originals[selector] = selector.read_bytes()
+    selector.unlink()
     previous = commit(root)
     receipt = rc.artifact_versions.historical(root, previous)
     (root / rc.artifact_versions.BASELINE).write_text(json.dumps(receipt))
@@ -49,6 +53,9 @@ def test_pinned_build_isolated_and_rechecked(release_root, tmp_path):
     previous = initial_supply(root)
     sha = commit(root)
     baseline = json.loads((root / "tools/release-baseline.json").read_text(encoding="utf-8"))
+    altered = dict(baseline, engine=dict(baseline["engine"], sha256="0" * 64))
+    with pytest.raises(ManifestInvalid, match="구형"):
+        rc.artifact_versions.trusted_history(root, altered, sha, previous, None)
     original = (root / "src/autodocs/cli.py").read_bytes()
     (root / "src/autodocs/cli.py").write_bytes(b"# local change")
     (root / "src/autodocs/untracked.py").write_bytes(b"# untracked module")
@@ -123,27 +130,51 @@ def test_cli_does_not_print_bad_archive_contents(release_root, tmp_path):
     assert "Traceback" not in result.stderr
 
 
-def test_refresh_reuses_only_the_original_files(release_root, tmp_path):
+def test_refresh_reuses_only_the_original_files(release_root, tmp_path, pin_supply, monkeypatch):
     root = release_root
     first = initial_supply(root)
     published = commit(root)
-    receipt = rc.artifact_versions.historical(root, published)
+    receipt = rc.artifact_versions.snapshot(root, published)
     output = tmp_path / "published"
     identity = (receipt["repository"], receipt["edition"])
     original = rc.candidate(root, published, *identity, output, previous=first)
+    approvals = pin_supply(root, published, original=output / "release.json")
     record_hash = rc._hash(output / "release.json")
+    with monkeypatch.context() as m:
+        def forbidden(*args):
+            pytest.fail("original verification must not select or rebuild")
+
+        m.setattr(release_files, "select", forbidden)
+        m.setattr(rc, "_build", forbidden)
+        assert rc.verify_original(root, published, *identity, output, record_hash) == original
     before = {f.name: f.read_bytes() for f in output.iterdir()}
     (root / rc.artifact_versions.BASELINE).write_text(json.dumps(receipt))
     candidate = commit(root)
     with pytest.raises(ManifestInvalid, match="재발행"):
-        rc.candidate(root, candidate, *identity, tmp_path / "other", previous=published)
+        rc.candidate(root, candidate, *identity, tmp_path / "other", previous=published, approvals=approvals)
     assert not (tmp_path / "other").exists()
     args = (root, candidate, *identity, output)
-    options = dict(previous=published, recheck=True, original_record_sha256=record_hash)
+    options = dict(previous=published, approvals=approvals, recheck=True, original_record_sha256=record_hash)
     assert rc.candidate(*args, **options) == original
     assert before == {f.name: f.read_bytes() for f in output.iterdir()}
     with pytest.raises(ManifestInvalid, match="SHA-256"):
-        rc.candidate(*args, previous=published, recheck=True, original_record_sha256="0" * 64)
+        rc.candidate(*args, previous=published, approvals=approvals, recheck=True, original_record_sha256="0" * 64)
     next(output.glob("*.whl")).write_bytes(b"changed")
     with pytest.raises(ManifestInvalid, match="해시"):
         rc.candidate(*args, **options)
+
+
+def test_plugin_only_delivery_with_legacy_engine(release_root, pin_supply):
+    root = release_root
+    av = rc.artifact_versions
+    engine = initial_supply(root)
+    plugin = commit(root)
+    approvals = pin_supply(root, plugin, channel="plugin")
+    split = av.historical(root, engine, plugin, approvals=approvals)
+    assert split["engine"]["format"] == "v1" and split["plugin"]["format"] == "v2"
+    history = av.trusted_history(root, split, "f" * 40, engine, plugin, approvals=approvals)
+    assert history["engine"] is None and history["plugin"] == av.projection(
+        root, release_files.inventory(root), "plugin")
+    (approvals / "plugin.json").unlink()
+    with pytest.raises(ManifestInvalid, match="승인"):
+        av.historical(root, engine, plugin, approvals=approvals)

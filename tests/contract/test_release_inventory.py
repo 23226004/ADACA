@@ -100,23 +100,25 @@ def test_invalid_inventory_and_duplicate_paths(release_root, monkeypatch):
         rf.inventory(release_root)
 
 
-def test_git_restores_modes_and_ignores_checkout(release_root, tmp_path):
+def test_git_restores_modes_and_ignores_checkout(release_root, tmp_path, pin_supply):
     git(release_root, "init", "-q")
     prior = commit(release_root)
     ref = av.snapshot(release_root, prior)
+    approvals = pin_supply(release_root, prior)
     (release_root / "bin/autodocs").chmod(0o644)
     dest = tmp_path / "prior"
     av.export_commit(release_root, prior, dest)
     assert (dest / "bin/autodocs").stat().st_mode & 0o111
-    assert av.historical(release_root, prior) == ref == av.snapshot(dest, prior)
+    assert av.historical(release_root, prior, approvals=approvals) == ref == av.snapshot(dest, prior)
 
 
 @pytest.mark.parametrize("case", ["installer", "launcher", "hook", "receipt", "plugin-format", "stale", "self"])
-def test_reject_before_build_with_path_or_history(release_root, tmp_path, monkeypatch, case):
+def test_reject_before_build_with_path_or_history(release_root, tmp_path, monkeypatch, case, pin_supply):
     root = release_root
     git(root, "init", "-q")
     prev = commit(root)
-    receipt = av.historical(root, prev)
+    approvals = pin_supply(root, prev)
+    receipt = av.historical(root, prev, approvals=approvals)
     if case == "receipt":
         receipt["engine"]["sha256"] = "a" * 64
     if case == "plugin-format":
@@ -140,31 +142,32 @@ def test_reject_before_build_with_path_or_history(release_root, tmp_path, monkey
     monkeypatch.setattr(rc, "_build", lambda *a: pytest.fail("called builder"))
     output = tmp_path / "dist"
     with pytest.raises(ManifestInvalid, match=reason):
-        rc.candidate(root, sha, receipt["repository"], receipt["edition"], output, previous=prev)
+        rc.candidate(root, sha, receipt["repository"], receipt["edition"], output, previous=prev, approvals=approvals)
     assert not output.exists()
 
 
-def test_split_supply_history_and_unmarked_transition(release_root):
+def test_split_supply_history_and_unmarked_transition(release_root, pin_supply):
     root = release_root
     git(root, "init", "-q")
     engine = commit(root)
+    approvals = pin_supply(root, engine)
     legacy = av._legacy(root, engine)
     save(root, legacy)
     with (root / "hooks/stop.py").open("a") as f:
         f.write("\n")
     plugin = commit(root)
-    history = av.trusted_history(root, legacy, plugin, engine, None)
-    with pytest.raises(ManifestInvalid, match="hooks/stop.py"):
-        av.verify(root, history=history)
-    legacy["engine"]["sha256"] = "9" * 64
-    with pytest.raises(ManifestInvalid, match="구형"):
+    # An unmarked receipt cannot turn an inventory-based release into a legacy release.
+    with pytest.raises(ManifestInvalid, match="승인"):
         av.trusted_history(root, legacy, plugin, engine, None)
-    split = av.historical(root, engine, plugin)
+    with pytest.raises(ManifestInvalid, match="기록 불일치"):
+        av.trusted_history(root, legacy, plugin, engine, None, approvals=approvals)
+    pin_supply(root, plugin, channel="plugin")
+    split = av.historical(root, engine, plugin, approvals=approvals)
     save(root, split)
     current = commit(root)
     with pytest.raises(ManifestInvalid, match="plugin"):
-        av.trusted_history(root, split, current, engine, None)
-    history = av.trusted_history(root, split, current, engine, plugin)
+        av.trusted_history(root, split, current, engine, None, approvals=approvals)
+    history = av.trusted_history(root, split, current, engine, plugin, approvals=approvals)
     av.verify(root, channel="plugin", history=history)
     with pytest.raises(ManifestInvalid, match="engine"):
         av.verify(root, channel="engine", history=history)
