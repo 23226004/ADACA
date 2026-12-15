@@ -2,7 +2,6 @@
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -173,10 +172,6 @@ def test_valid_index_checks_normalized_headings_and_distinct_editions(release_ro
 @pytest.mark.parametrize("target", ["wheel", "sdist"])
 @pytest.mark.parametrize("case", ["valid", "heading", "duplicate"])
 def test_build_hook_runs_before_artifact_creation(release_root, tmp_path, target, case):
-    source = Path(__file__).resolve().parents[2]
-    for folder in ("src", "tools"):
-        shutil.copytree(source / folder, release_root / folder, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy2(source / "hatch_build.py", release_root)
     old = archive(release_root)
     if case == "heading":
         template = old / "templates/CHANGELOG.md"

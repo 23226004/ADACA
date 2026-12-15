@@ -14,9 +14,11 @@ class GuideIndex(BuildHookInterface):
         root = Path(self.root)
         sys.path[:0] = [str(root), str(root / "src")]
         try:
-            from tools.verify_release import verify
+            from tools.artifact_versions import engine_version
+            from tools.verify_release import require, verify
 
             index = verify(root)
+            require(self.metadata.version == engine_version(root), "빌드 메타데이터와 project.version 불일치")
         finally:
             del sys.path[:2]
         if self.target_name != "wheel":

@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import tarfile
+from email.parser import BytesParser
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -11,6 +13,7 @@ from autodocs.features import profile
 from autodocs.features.release import validate_bundle
 from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef, safe_path
 from autodocs.platform import standard, versions, yaml_io
+from tools import artifact_versions
 
 HOOKS = {
     "session-start": ("SessionStart", "session_start.py"),
@@ -110,10 +113,12 @@ def verify_marketplace(root: Path, spec: dict, readme: str) -> None:
     market = json.loads(read(root / ".claude-plugin/marketplace.json"))
     plugin = json.loads(read(root / ".claude-plugin/plugin.json"))
     entry, = market["plugins"]
+    artifact_versions.plugin_version(root)
+    require("version" not in entry, "marketplace.json: version 중복 선언 금지 — plugin.json만 사용하세요")
     repo, store, name = spec["repository"], spec["marketplace"], spec["plugin"]
     url = f"https://github.com/{repo}"
     require(market["name"] == store and entry["source"] == "./" and
-            entry["name"] == plugin["name"] == name and entry["version"] == plugin["version"] and
+            entry["name"] == plugin["name"] == name and
             entry["repository"] == market["owner"]["url"] == url,
             "marketplace.json / plugin.json / adapters.claude 불일치")
     for filename in ("install.sh", "install.ps1"):
@@ -157,6 +162,7 @@ def _verify(root: Path) -> tuple[StandardRef, dict]:
     for field, value in profile.pinned({}, current).items():
         require(marker.get(field) == value, f"{path} — 자체 마커 {field} 불일치 (기대 {value})")
     profile.from_dict(m, marker)
+    artifact_versions.verify(root)
     return current, index
 
 
@@ -166,8 +172,35 @@ def verify(root: Path) -> dict:
     return index
 
 
+def verify_metadata(data: bytes, version: str, location: str) -> None:
+    metadata = BytesParser().parsebytes(data, headersonly=True)
+    require(metadata.get_all("Name") == ["autodocs"] and metadata.get_all("Version") == [version],
+            f"{location}와 project.version 불일치")
+
+
+def verify_sdist(root: Path, sdist: Path) -> None:
+    version = artifact_versions.engine_version(root)
+    folder = f"autodocs-{version}"
+    require(sdist.name == f"{folder}.tar.gz", "소스 배포본 파일명과 project.version 불일치")
+    with tarfile.open(sdist, "r:gz") as archive:
+        for name in ("PKG-INFO", "pyproject.toml"):
+            entries = [m for m in archive if m.name == f"{folder}/{name}"]
+            require(len(entries) == 1 and entries[0].isfile(), f"소스 배포본 {name} 누락 또는 중복")
+            data = archive.extractfile(entries[0]).read()
+            if name == "PKG-INFO":
+                verify_metadata(data, version, name)
+            else:
+                require(data == (root / name).read_bytes(), "소스 배포본 pyproject.toml 불일치")
+
+
 def verify_wheel(root: Path, wheel: Path, index: dict) -> None:
+    version = artifact_versions.engine_version(root)
+    require(wheel.name == f"autodocs-{version}-py3-none-any.whl", "휠 파일명과 project.version 불일치")
     with ZipFile(wheel) as z:
+        expected = f"autodocs-{version}.dist-info/METADATA"
+        require([n for n in z.namelist() if n.endswith(".dist-info/METADATA")] == [expected],
+                "휠 dist-info와 project.version 불일치")
+        verify_metadata(z.read(expected), version, "휠 METADATA")
         require(json.loads(z.read("autodocs/guide-index.json")) == index, "휠 가이드 색인 불일치")
         for folder, prefix, pattern in (("docs/guides", "guides/", "*.md"), ("standard", "standard/", "*"),
                                         ("src/autodocs", "", "*.py")):
@@ -185,10 +218,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", type=Path, nargs="+")
     parser.add_argument("--wheel", type=Path)
+    parser.add_argument("--sdist", type=Path)
     parser.add_argument("--upstream", type=Path)
     args = parser.parse_args()
-    if args.wheel and len(args.roots) != 1:
-        parser.error("--wheel 은 한 배포판씩 검사하세요")
+    if (args.wheel or args.sdist) and len(args.roots) != 1:
+        parser.error("--wheel, --sdist는 한 배포판씩 검사하세요")
     failed = False
     for root in args.roots:
         try:
@@ -198,8 +232,10 @@ def main() -> int:
                 compare(args.upstream, root)
             if args.wheel:
                 verify_wheel(root, args.wheel, idx)
+            if args.sdist:
+                verify_sdist(root, args.sdist)
             print(f"PASS {root} {ref.edition} {ref.version} {ref.digest} ko/en={len(idx['ko'])}")
-        except (AutodocsError, OSError, BadZipFile, KeyError, ValueError, TypeError, AttributeError) as exc:
+        except (AutodocsError, OSError, BadZipFile, tarfile.TarError, KeyError, ValueError, TypeError, AttributeError) as exc:
             failed = True
             print(f"FAIL {root} {exc}")
     return int(failed)
