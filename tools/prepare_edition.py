@@ -26,7 +26,8 @@ def hashes(root: Path) -> dict:
     common = {name: row for name, row in inventory.items()
               if name.startswith(tuple(folder + "/" for folder in COMMON))
               or (name in release_files.BUILD and name not in ("README.md", ".standard/project.yaml"))}
-    for name in ("tools/release_candidate.py", "tools/check_upgrade.py", "tools/manage_supply.py"):
+    for name in ("tools/release_candidate.py", "tools/check_upgrade.py", "tools/manage_supply.py",
+                 "tools/install_paths.py"):
         common[name] = hashlib.sha256(release_files.regular(root, name).read_bytes()).hexdigest()
     return common
 
