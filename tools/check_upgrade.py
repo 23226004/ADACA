@@ -180,6 +180,7 @@ def main():
     parser.add_argument("--installer-python", type=Path, action="append", help="설치 하한을 확인할 인터프리터 (반복 가능)")
     parser.add_argument("--candidate", default="HEAD", help="검사할 커밋 (작업 폴더 변경 제외)")
     parser.add_argument("--scope", choices=("user", "project"), default="user")
+    parser.add_argument("--supply-approvals", type=Path, help="직전 공급 승인 디렉터리")
     args = parser.parse_args()
     repo = Path.cwd()
     env = {k: v for k, v in os.environ.items() if k not in
@@ -195,7 +196,8 @@ def main():
             plugin_old = tmp / "plugin-old"
             plugin_commit = artifacts.export_commit(repo, args.previous_plugin, plugin_old)
         prior = artifacts.receipt(new)
-        history = artifacts.trusted_history(repo, prior, candidate, previous, plugin_commit)
+        history = artifacts.trusted_history(repo, prior, candidate, previous, plugin_commit,
+                                            approvals=args.supply_approvals)
         verify(new, history=history, channel=args.channel)
         marker = yaml_io.load(new / ".standard/project.yaml")
         for i, python in enumerate(args.installer_python or [sys.executable]):

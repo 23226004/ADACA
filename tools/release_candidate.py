@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from autodocs.platform import yaml_io
-from tools import artifact_versions, release_files
+from tools import artifact_versions, release_files, supply_history
 from tools.verify_release import ARTIFACT_ERRORS, require, verify, verify_sdist, verify_wheel
 
 
@@ -112,14 +112,11 @@ def _package_pair(reference, tmp, source, index, files, channel):
 def _original(repo, previous, folder, output, repository, edition, record_hash):
     """A receipt refresh may recheck the pinned original, never replace it with a rebuild."""
     path = release_files.regular(output, "release.json")
-    require(record_hash and _hash(path) == record_hash, "최초 발행 기록의 승인된 SHA-256 필요")
-    record = json.loads(path.read_bytes())
-    commit = Commit(repo, previous)
-    require((record["repository"], record["edition"], record["commit"], record["tree"]) ==
-            (repository, edition, previous, commit.tree), "최초 발행 이력 불일치")
-    files = commit.stage(folder)
-    require(record["files"] == files, "최초 발행 목록 불일치")
-    version = artifact_versions.engine_version(folder)
+    require(record_hash, "최초 발행 기록의 승인된 SHA-256 필요")
+    record = artifact_versions.read_original(repo, previous, path, record_hash, folder)
+    require((record["repository"], record["edition"]) == (repository, edition)
+            and record["channel"] in ("engine", "both"), "최초 발행 이력 불일치")
+    version = record["engine"]
     source, wheel = f"autodocs-{version}.tar.gz", f"autodocs-{version}-py3-none-any.whl"
     require(set(record["artifacts"]) == {source, wheel} and
             {p.name for p in output.iterdir()} == {source, wheel, "SHA256SUMS", "release.json"},
@@ -133,8 +130,17 @@ def _original(repo, previous, folder, output, repository, edition, record_hash):
     return record
 
 
+def verify_original(repo: Path, sha: str, repository: str, edition: str, output: Path,
+                    record_hash: str) -> dict:
+    """Check delivered bytes against an independent record hash without a candidate build."""
+    require(output.is_dir() and not output.is_symlink(), "최초 발행 폴더 필요")
+    with TemporaryDirectory() as tmp:
+        return _original(repo, sha, Path(tmp) / "original", output, repository, edition, record_hash)
+
+
 def candidate(repo: Path, sha: str, repository: str, edition: str, output: Path, *,
-              previous=None, previous_plugin=None, channel="both", recheck=False, original_record_sha256=None):
+              previous=None, previous_plugin=None, channel="both", recheck=False,
+              original_record_sha256=None, approvals: Path | None = None):
     require(channel in ("engine", "both"), "플러그인 전용 검사는 check_upgrade를 사용하세요")
     commit = Commit(repo, sha)
     require(not output.is_symlink(), "출력 경로 링크 금지")
@@ -151,11 +157,15 @@ def candidate(repo: Path, sha: str, repository: str, edition: str, output: Path,
         baseline = artifact_versions.receipt(reference)
         require(marker["standard_edition"] == edition and baseline["repository"] == repository,
                 "승인한 저장소 또는 배포판 불일치")
-        history = artifact_versions.trusted_history(repo, baseline, sha, previous, previous_plugin)
+        history = artifact_versions.trusted_history(repo, baseline, sha, previous, previous_plugin,
+                                                    approvals=approvals)
         index = verify(reference, files=files, history=history, channel=channel)
         fingerprints = artifact_versions.snapshot(reference, sha, files)
         if fingerprints["engine"]["version"] == baseline["engine"]["version"]:
             require(recheck, "같은 버전 재발행 금지 — 최초 발행본을 재검증하세요")
+            if approvals is not None:
+                approval, _ = supply_history.load_approval(approvals, repo, "engine", previous)
+                require(original_record_sha256 == approval["record_sha256"], "최초 승인 SHA-256 불일치")
             return _original(repo, previous, tmp / "original", output, repository, edition, original_record_sha256)
         require(original_record_sha256 is None, "최초 발행 기록은 같은 버전 재검증에만 사용하세요")
         info = {"channel": channel, "fingerprints": fingerprints,
@@ -206,16 +216,28 @@ def main() -> int:
     parser.add_argument("--repository", required=True, help="승인한 저장소의 HTTPS URL")
     parser.add_argument("--edition", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--previous", required=True, help="외부에서 확인한 직전 공급 커밋 전체 SHA")
+    parser.add_argument("--previous", help="외부에서 확인한 직전 공급 커밋 전체 SHA")
     parser.add_argument("--previous-plugin", help="플러그인의 직전 커밋이 다르면 별도로 지정")
     parser.add_argument("--channel", choices=("both", "engine"), default="both")
     parser.add_argument("--original-record-sha256", help="같은 버전 재검사 시 보존한 release.json의 해시")
     parser.add_argument("--recheck", action="store_true", help="게시 직전 기존 후보를 읽기 전용으로 재검증")
+    parser.add_argument("--supply-approvals", type=Path, help="직전 공급 승인 디렉터리")
+    parser.add_argument("--verify-original", action="store_true", help="기존 발행 파일만 읽기 전용으로 검증")
     args = parser.parse_args()
     try:
-        record = candidate(args.repo, args.commit, args.repository, args.edition, args.output,
-                           recheck=args.recheck, previous=args.previous, previous_plugin=args.previous_plugin,
-                           channel=args.channel, original_record_sha256=args.original_record_sha256)
+        if args.verify_original:
+            if (args.recheck or args.previous or args.previous_plugin or args.supply_approvals
+                    or not args.original_record_sha256):
+                parser.error("--verify-original requires --original-record-sha256 without candidate options")
+            record = verify_original(args.repo, args.commit, args.repository, args.edition, args.output,
+                                     args.original_record_sha256)
+        else:
+            if not args.previous:
+                parser.error("--previous is required for a candidate")
+            record = candidate(args.repo, args.commit, args.repository, args.edition, args.output,
+                               recheck=args.recheck, previous=args.previous, previous_plugin=args.previous_plugin,
+                               channel=args.channel, original_record_sha256=args.original_record_sha256,
+                               approvals=args.supply_approvals)
     except ARTIFACT_ERRORS as exc:
         print(f"FAIL {args.edition} {args.output} {exc}", file=sys.stderr)
         return 1

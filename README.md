@@ -157,6 +157,29 @@ The tool checks the source archive against selected Git blobs before rebuilding 
 [ADR-004](docs/adr/ADR-004.en.md) defines v2 over paths, Git modes, SHA-256 and unit-specific settings. Check the receipt separately. Both channels are checked by default. For engine-only supply pass `--channel engine` to upgrade, candidate and recheck. For plugin-only supply use `check_upgrade --channel plugin` for both scopes and retain the released engine artifacts.
 
 Keep published files immutable. After a receipt-only refresh point to the original output and use `--recheck --original-record-sha256 <approved-original-release.json-hash>`. Verify legacy receipts with their historical algorithm. If inputs cannot be reconstructed, reuse a verified original or advance the version. Stop promotion for missing, mismatching or unsupported records.
+
+<a id="supply-history"></a>
+#### 과거 공급본 확인 / Verifying a previous delivery
+
+위 예시는 목록 도입 전 0.1.0에서 처음 전환할 때 사용한다. 직전 공급본이 v2이면 `tools.artifact_versions`, `tools.check_upgrade`, `tools.release_candidate`(후보 생성과 재검사), `tools.prepare_edition`에 `--supply-approvals "$APPROVALS"`를 추가한다. 승인 담당이 별도로 관리하는 저장소 밖의 읽기 전용 사본을 사용한다. 원본 기록이나 승인이 빠지면 작업을 중단한다.
+
+The commands above cover the initial transition from unmarked 0.1.0. For each v2 delivery, add `--supply-approvals "$APPROVALS"` to receipt generation, upgrade checks, candidate build and recheck, and edition preparation. Use a trusted, read-only export outside the input repositories. Stop if evidence is missing.
+
+| 파일 / File | 승인 담당이 제공하는 값 / Required inputs |
+|---|---|
+| `engine.json`, `plugin.json` | 해당 v2 단위별 / Per v2 unit · `unit` (engine or plugin), `state` (delivered), `repository` (HTTPS), `edition`, `version`, `commit`, `tree`, `record_format` (release.json or plugin-release.json), `record_sha256`, `fingerprint` (format v2, sha256), `fields` |
+| `records/<record_sha256>.json` | 공급 당시 기록 원본 바이트 / Unmodified record bytes. Engine fields are `{}`. Plugin fields capture `version`, `requires-python` and `dependencies` from the original pyproject.toml. |
+
+보존한 최초 엔진 원본만 검증할 때는 아래 명령을 사용한다. `PUBLISHED`는 최초 커밋 전체 SHA, `ORIGINAL`은 네 파일을 보존한 폴더다. `APPROVED_SHA256`은 외부에서 승인한 최초 `release.json`의 해시다. 후보가 제공한 값으로 승인하지 않는다.
+
+For a read-only check without rebuilding, use the original full commit, the directory containing all four files and the independently approved hash of the original `release.json`. The operator verifies approval freshness and access controls. [ADR-005 제안](docs/adr/ADR-005.md) · [Proposal](docs/adr/ADR-005.en.md)
+
+```sh
+python -m tools.release_candidate --verify-original --commit "$PUBLISHED" \
+  --repository "$REPOSITORY" --edition "$EDITION" --output "$ORIGINAL" \
+  --original-record-sha256 "$APPROVED_SHA256"
+```
+
 <!-- /artifact-upgrade -->
 
 ### CLI 로 (플러그인 없이, CI 등)

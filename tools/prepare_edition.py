@@ -13,7 +13,7 @@ from autodocs.foundation import safe_path
 from autodocs.platform import standard, versions, yaml_io
 from tools import artifact_versions as artifacts
 from tools import release_files
-from tools.verify_release import read, readme_version, require, verify
+from tools.verify_release import ARTIFACT_ERRORS, read, readme_version, require, verify
 
 CORE_SKILL = "adaca-core-workflow"
 COMMON = ("src/autodocs", "standard/templates", "bin", "commands", "hooks", "skills")
@@ -112,14 +112,11 @@ def write_candidate_marker(downstream: Path, out: Path) -> None:
     yaml_io.dump(marker, path)
 
 
-def prepare_installation(source: Path, downstream: Path, out: Path, previous_ref: str | None,
-                         plugin_version: str | None, previous_plugin_ref: str | None = None) -> None:
+def prepare_installation(source: Path, downstream: Path, out: Path, prior: dict | None,
+                         plugin_version: str | None) -> None:
     """마켓 이름·URL·작성자는 대상 저장소에서, 직전 지문은 해당 배포판 이력에서 가져온다."""
     baseline = downstream / artifacts.BASELINE
-    if previous_ref or previous_plugin_ref or not baseline.is_file():
-        require((downstream / ".git").exists(), "최초 기준은 직전 배포 커밋이 있는 Git 체크아웃에서 추출하세요")
-        require(previous_ref, "파생판의 직전 공급 커밋을 지정하세요")
-        prior = artifacts.historical(downstream, previous_ref, previous_plugin_ref)
+    if prior is not None:
         (out / artifacts.BASELINE).write_text(json.dumps(prior, indent=2) + "\n", encoding="utf-8")
     else:
         shutil.copy2(baseline, out / artifacts.BASELINE)
@@ -158,7 +155,8 @@ def prepare_installation(source: Path, downstream: Path, out: Path, previous_ref
 
 def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
             previous_ref: str | None = None, plugin_version: str | None = None,
-            previous_plugin_ref: str | None = None) -> None:
+            previous_plugin_ref: str | None = None,
+            approvals: Path | None = None) -> None:
     verify(source)
     market = json.loads(read(downstream / ".claude-plugin/marketplace.json"))
     require(market["name"] == edition, "파생판 마켓플레이스 이름 불일치")
@@ -166,6 +164,12 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
     content = expected(source, edition, repo)
     for root in (source, downstream):
         require(not out.resolve().is_relative_to(root.resolve()), "출력은 입력 저장소 밖에 지정하세요")
+    require(previous_ref, "파생판의 직전 공급 커밋을 지정하세요")
+    if approvals is not None:
+        require(not approvals.resolve().is_relative_to(source.resolve()), "원본 저장소 외부 승인 디렉터리 필요")
+    prior = artifacts.historical(downstream, previous_ref, previous_plugin_ref, approvals=approvals)
+    require((prior["edition"], prior["repository"]) == (edition, market["plugins"][0]["repository"]),
+            "파생판 직전 공급 이력 불일치")
     out.mkdir(parents=True, exist_ok=False)
     # Only propagate approved common runtime files. Guides, adapters and
     # historical bundles are resolved again for the destination edition.
@@ -182,7 +186,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
     for name in INSTALL:
         (out / name).parent.mkdir(exist_ok=True)
         shutil.copy2(downstream / name, out / name)
-    prepare_installation(source, downstream, out, previous_ref, plugin_version, previous_plugin_ref)
+    prepare_installation(source, downstream, out, prior, plugin_version)
     for rel, text in content.items():
         (out / rel).parent.mkdir(exist_ok=True, parents=True)
         (out / rel).write_text(text, encoding="utf-8")
@@ -221,7 +225,11 @@ if __name__ == "__main__":
     parser.add_argument("--previous-ref", required=True, help="파생판 직전 공급 커밋")
     parser.add_argument("--previous-plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
     parser.add_argument("--plugin-version", help="파생판이 별도로 올릴 플러그인 버전")
+    parser.add_argument("--supply-approvals", type=Path, help="직전 공급 승인 디렉터리")
     args = parser.parse_args()
-    prepare(args.source, args.downstream, args.output, args.edition,
-            previous_ref=args.previous_ref, plugin_version=args.plugin_version,
-            previous_plugin_ref=args.previous_plugin_ref)
+    try:
+        prepare(args.source, args.downstream, args.output, args.edition,
+                previous_ref=args.previous_ref, plugin_version=args.plugin_version,
+                previous_plugin_ref=args.previous_plugin_ref, approvals=args.supply_approvals)
+    except ARTIFACT_ERRORS as exc:
+        parser.exit(1, f"FAIL {exc}\n")
