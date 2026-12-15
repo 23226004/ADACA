@@ -52,6 +52,7 @@ flowchart LR
 | `features/state.py` | L2 | 마커·코드·error 유무 → 4상태 판정 |
 | `features/checks/` | L2 | `bind`가 선언과 실제 검사 함수를 연결하고 대상 형식을 검증한다. `run_all`은 선언 순서대로 실행해 규칙 위반에 심각도를 적용한다. `structure.Resolver`가 import를 계층에 매핑한다 |
 | `features/render.py` | L2 | 문서 위치 기준 상대 링크와 포인터 본문 생성, 미치환 변수와 필수 제목 검사 |
+| `features/release.py` | L2 | 색인 생성과 배포 검사에서 검사 등록, 지문, 전체 템플릿과 가이드 연결을 검증한다 |
 | `features/init.py` | L2 | 모든 출력 경로를 사전 점검한 뒤 디렉터리·문서·포인터·도입 계획·마커 생성 |
 | `features/adopt.py` | L2 | init + 미분류 소스 목록을 PROP-000 계획서로 |
 | `features/audit.py` | L2 | 표준·프로필 선택 → scan → checks → judge |
@@ -106,6 +107,12 @@ sequenceDiagram
 | [adapters](../../standard/sections/adapters.yaml) | 도구별 포인터 경로와 제공 기능 | 포인터 생성, C11, 플러그인 계약 검사 |
 
 `schema_version`이 없는 기존 단일 파일도 같은 여덟 키와 템플릿 루트 `_dir`로 읽는다. 원본 경로는 진단용으로 따로 보관한다. 문서와 `top_level`의 경로·필수 여부가 같거나 `layers[].dir`가 generic 프리셋의 해당 경로와 같으면 이전 중복을 합친다. 충돌은 양쪽 선언을 표시해 거부한다. 형식 2에서는 중복을 허용하지 않는다.
+
+### 빌드 전 표준 검증
+
+[색인 생성기](../../tools/build_standard_index.py)와 [배포 검사](../../tools/verify_release.py)는 기본판과 각 보관본에 [같은 검증 함수](../../src/autodocs/features/release.py)를 적용한다. 검사 함수를 등록한 뒤 지문 계산에 쓴 바이트로 포인터와 모든 문서를 메모리에서 렌더링한다. 필수 제목은 문서 생성 및 C06과 같은 규칙으로 판정한다. 프로젝트를 만들거나 파일을 쓰지 않는다.
+
+색인 생성·배포·실행은 [버전 모듈](../../src/autodocs/platform/versions.py)에서 행 형식, 상대 경로, 기본판을 포함한 배포판·버전 쌍의 유일성을 검사한다. 배포 검사는 저장된 색인의 모든 행을 실제 보관본의 식별자·마커 경로·SHA-256 지문과 대조한다. 실행 시에는 요청한 판만 연다. [빌드 훅](../../hatch_build.py)은 휠과 소스 배포본을 쓰기 전에 배포 검사를 실행한다.
 
 ### 단계별 근거와 배포판 검증
 

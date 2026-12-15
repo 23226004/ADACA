@@ -16,16 +16,6 @@ from tools import verify_release as release
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.fixture
-def copy(tmp_path):
-    root = tmp_path / "copy"
-    for folder in ("standard", "docs/guides", "adapters", "skills", "commands", "bin", "hooks", ".claude-plugin"):
-        shutil.copytree(ROOT / folder, root / folder)
-    for name in ("pyproject.toml", "README.md", "install.sh", "install.ps1"):
-        shutil.copy2(ROOT / name, root / name)
-    return root
-
-
 @pytest.mark.parametrize("tool", ["codex", "claude"])
 @pytest.mark.parametrize("lang", ["ko", "en"])
 def test_retry_from_target_project(tool, lang, tmp_path):
@@ -74,8 +64,8 @@ def test_general_conditions_follow_the_map():
 
 
 @pytest.mark.parametrize("case", ["action", "path", "stage", "route", "types"])
-def test_invalid_definitions_fail_before_use(copy, case):
-    path = copy / "standard/sections/workflow.yaml"
+def test_invalid_definitions_fail_before_use(release_root, case):
+    path = release_root / "standard/sections/workflow.yaml"
     w = yaml_io.load(path)
     if case == "action":
         w["stages"]["DO"]["actions"] = ["sh ./script"]
@@ -89,12 +79,12 @@ def test_invalid_definitions_fail_before_use(copy, case):
         w["contexts"]["retry"]["stages"]["DO"]["branches"] = "map.retry"
     yaml_io.dump(w, path)
     with pytest.raises(ManifestInvalid, match="workflow.yaml"):
-        standard.load_manifest(copy / "standard")
+        standard.load_manifest(release_root / "standard")
 
 
 @pytest.mark.parametrize("case", ["file", "anchor", "duplicate", "link", "parity"])
-def test_missing_guidance_is_unverified_and_blocks_release(copy, case):
-    page = copy / "docs/guides/applying-engineering-principles.en.md"
+def test_missing_guidance_is_unverified_and_blocks_release(release_root, case):
+    page = release_root / "docs/guides/applying-engineering-principles.en.md"
     if case == "file":
         page.unlink()
     else:
@@ -104,18 +94,18 @@ def test_missing_guidance_is_unverified_and_blocks_release(copy, case):
                 "link": text.replace("#principle.data", "#principle.absent", 1),
                 "parity": text.replace("review.plan.measurement", "review.plan.changed")}[case]
         page.write_text(text, encoding="utf-8")
-    result = workflow.describe(standard.load_manifest(copy / "standard"), "claude", "ko", "retry")
+    result = workflow.describe(standard.load_manifest(release_root / "standard"), "claude", "ko", "retry")
     assert result["assessment"] == "unverified" and result["diagnostic"] and not result["stages"]
     with pytest.raises(ManifestInvalid):
-        release.verify(copy)
+        release.verify(release_root)
 
 
-def test_source_and_archived_guides_have_same_identity(copy, tmp_path):
-    archive = shutil.copytree(copy / "standard", tmp_path / "old")
-    shutil.copytree(copy / "docs/guides", archive / "guides")
+def test_source_and_archived_guides_have_same_identity(release_root, tmp_path):
+    archive = shutil.copytree(release_root / "standard", tmp_path / "old")
+    shutil.copytree(release_root / "docs/guides", archive / "guides")
     model = standard.load_manifest(archive)
     ref = versions.fingerprint(model)
-    assert ref == versions.fingerprint(standard.load_manifest(copy / "standard"))
+    assert ref == versions.fingerprint(standard.load_manifest(release_root / "standard"))
     assert workflow.describe(model, "codex", "ko")["guide_root"] == str(archive / "guides")
     file = archive / "guides/engineering-workflow.md"
     file.write_text(release.read(file) + "\n", encoding="utf-8")
@@ -135,10 +125,10 @@ def test_source_and_archived_guides_have_same_identity(copy, tmp_path):
     ("README.md", '"enabledPlugins": { "autodocs@', '"enabledPlugins": { "bad@'),
     ("README.md", "claude plugin marketplace add ", "claude plugin marketplace add wrong/target "),
 ])
-def test_only_changed_distribution_fails(copy, name, old, new, monkeypatch, capsys):
-    file, = copy.glob(name)
+def test_only_changed_distribution_fails(release_root, name, old, new, monkeypatch, capsys):
+    file, = release_root.glob(name)
     file.write_text(release.read(file).replace(old, new, 1), encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["verify_release", str(copy), str(ROOT)])
+    monkeypatch.setattr(sys, "argv", ["verify_release", str(release_root), str(ROOT)])
     assert release.main() == 1
     output = capsys.readouterr().out
-    assert f"FAIL {copy}" in output and f"PASS {ROOT}" in output
+    assert f"FAIL {release_root}" in output and f"PASS {ROOT}" in output

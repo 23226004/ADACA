@@ -41,7 +41,9 @@
 
 로컬 개발 가상환경이 있으면 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`로 검사한다. 설치된 `autodocs` 명령도 사용할 수 있다.
 
-`autodocs workflow --tool codex --lang ko --context retry --json`으로 단계·원칙·근거를 조회한다. 일반 작업에서는 `--context retry`를 생략한다. [단계별 가이드](../guides/applying-engineering-principles.md)와 [지도](../guides/software-engineering-principles-map.md)의 항목 ID는 한·영 양쪽에 유지한다. 배포 전에는 `python -m tools.verify_release .`으로 실제 설치 자료를 대조한다.
+`autodocs workflow --tool codex --lang ko --context retry --json`으로 단계·원칙·근거를 조회한다. 일반 작업에서는 `--context retry`를 생략한다. [단계별 가이드](../guides/applying-engineering-principles.md)와 [지도](../guides/software-engineering-principles-map.md)의 항목 ID는 한·영 양쪽에 유지한다.
+
+배포 전에는 `python -m tools.verify_release .`으로 기본판과 보관본의 템플릿, 버전 색인, 가이드와 설치 자료를 검증한다. 휠과 소스 배포본도 빌드 시작 시 [같은 검사](../architecture/architecture.md#빌드-전-표준-검증)를 실행한다.
 
 ## 공통 규칙
 

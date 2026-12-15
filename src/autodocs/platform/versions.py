@@ -28,11 +28,10 @@ def marker_path(manifest: dict) -> str:
     return rel
 
 
-def _lookup(root: Path, wanted: tuple[str, str]) -> dict:
-    path = safe_path(root, INDEX)
-    if not path.is_file():
-        raise ManifestInvalid(f"로컬 색인이 없습니다: {path}")
-    rows = yaml_io.load(path, manifest=True).get("versions")
+def index_entries(default: dict, rows: object) -> dict[tuple[str, str], dict]:
+    """색인 생성·배포·실행에서 기본판을 포함한 키 유일성과 상대 경로를 확인한다."""
+    path = Path(default["_dir"]) / INDEX
+    current = identity(default["standard"])
     if not isinstance(rows, list):
         raise ManifestInvalid(f"{path} — versions 목록이 필요합니다")
     entries = {}
@@ -40,14 +39,34 @@ def _lookup(root: Path, wanted: tuple[str, str]) -> dict:
         if not isinstance(row, dict) or not {"edition", "version", "path"} <= row.keys():
             raise ManifestInvalid(f"{path} — versions[{i}]에 edition, version, path가 필요합니다")
         key = identity(row)
-        if key in entries:
+        if key == current or key in entries:
             raise ManifestInvalid(f"{path} — versions[{i}] 중복: {key}")
         if not norm_rel(row["path"]):
             raise ManifestInvalid(f"{path} — versions[{i}].path에 표준 디렉터리를 지정하세요")
         entries[key] = row
-    if wanted not in entries:
-        raise ManifestInvalid(f"{path}에 해당 배포판과 버전이 없습니다")
-    return entries[wanted]
+    return entries
+
+
+def read_index(default: dict, *, optional: bool = False) -> dict[tuple[str, str], dict]:
+    path = safe_path(Path(default["_dir"]), INDEX)
+    if not path.exists() and not path.is_symlink():
+        if optional:
+            return {}
+        raise ManifestInvalid(f"로컬 색인이 없습니다: {path}")
+    if not path.is_file():
+        raise ManifestInvalid(f"로컬 색인이 일반 파일이 아닙니다: {path}")
+    return index_entries(default, yaml_io.load(path, manifest=True).get("versions"))
+
+
+def load_archive(default: dict, rel: str) -> standard.Manifest:
+    root = Path(default["_dir"])
+    target = safe_path(root, rel)
+    if target.resolve() == root:
+        raise ManifestInvalid(f"{INDEX}에서 기본판을 다시 참조할 수 없습니다")
+    model = standard.load_manifest(target)
+    if marker_path(model) != marker_path(default):
+        raise ManifestInvalid(f"{rel}의 compliance.marker.path가 기본판과 다릅니다: {marker_path(model)}")
+    return model
 
 
 def _guides(root: Path, folder: str):
@@ -103,22 +122,18 @@ def fingerprint(manifest: standard.Manifest) -> StandardRef:
 def resolve(default: standard.Entry, wanted: tuple[str, str], expected: str | None) -> tuple[standard.Manifest, StandardRef]:
     """색인의 경로와 실제 표준의 식별자, 고정 마커 경로, 내용 지문을 함께 대조한다."""
     base = default.manifest
-    root = Path(base["_dir"])
     indexed = None
     try:
         if identity(base["standard"]) == wanted:
             selected = default.complete()
         else:
-            row = _lookup(root, wanted)
-            target = safe_path(root, row["path"])
-            if target.resolve() == root:
-                raise ManifestInvalid(f"{INDEX}에서 기본판을 다시 참조할 수 없습니다")
-            selected = standard.load_manifest(target)
+            row = read_index(base).get(wanted)
+            if row is None:
+                raise ManifestInvalid(f"{INDEX}에 해당 배포판과 버전이 없습니다")
+            selected = load_archive(base, row["path"])
             indexed = row.get("digest")
         if identity(selected["standard"]) != wanted:
             raise ManifestInvalid(f"{INDEX}와 실제 표준의 식별자가 다릅니다: {identity(selected['standard'])}")
-        if marker_path(selected) != marker_path(base):
-            raise ManifestInvalid(f"compliance.marker.path가 기본판과 다릅니다: {marker_path(selected)}")
         ref = fingerprint(selected)
         for source, value in ((INDEX, indexed), ("standard_digest", expected)):
             if value is not None and value != ref.digest:

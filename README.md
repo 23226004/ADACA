@@ -127,6 +127,10 @@ uv build --wheel
 python -m tools.verify_release . --wheel dist/autodocs-0.1.0-py3-none-any.whl
 ```
 
+`verify_release`와 휠·소스 배포본 빌드는 같은 사전 검사를 실행한다. 기본판과 `standard/versions/index.yaml`에 등록된 이전 판의 문서 템플릿을 모두 렌더링한다. 조건부·선택 문서도 포함한다. 필수 제목이나 포인터의 `$context_path`가 빠지면 오류에 표시된 판과 템플릿을 확인한다.
+
+이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 예를 들어 `python -m tools.build_standard_index versions/previous`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
+
 파생판은 검증한 원본 체크아웃에서 별도 디렉터리에 만든다. `<edition>`에는 파생판 마켓플레이스 이름을 쓴다. 원본과 파생판의 기존 파일은 보존한다. 설치 자료가 가리키는 저장소와 실제 배포 대상을 게시 전에 확인한다.
 
 ```bash

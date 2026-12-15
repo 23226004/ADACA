@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from autodocs.features import checks
-from autodocs.foundation import AutodocsError, ManifestInvalid, safe_path
-from autodocs.platform import guides, standard, versions, yaml_io
+from autodocs.features.release import validate_bundle
+from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef
+from autodocs.platform import standard, versions, yaml_io
 
 HOOKS = {
     "session-start": ("SessionStart", "session_start.py"),
@@ -124,24 +124,26 @@ def verify_marketplace(root: Path, spec: dict, readme: str) -> None:
             "README.md: 팀 설치 설정 불일치")
 
 
-def verify(root: Path) -> dict:
+def _verify(root: Path) -> tuple[StandardRef, dict]:
     m = standard.load_manifest(root / "standard")
-    checks.bind(m)
+    current, index = validate_bundle(m)
     verify_adapters(root, m)
-    items = guides.index(m)
+    require(bool(index), "기본판에 workflow.guides가 필요합니다")
     files = {p for pair in m["workflow"]["guides"].values() for p in pair.values()}
     require(files == {p.relative_to(root / "docs/guides").as_posix() for p in (root / "docs/guides").rglob("*.md")},
             "docs/guides: 선언과 배포 파일 불일치")
-    archive = root / "standard" / versions.INDEX
-    if archive.is_file():
-        for row in yaml_io.load(archive, manifest=True)["versions"]:
-            old = standard.load_manifest(safe_path(root / "standard", row["path"]))
-            if "guides" in old["workflow"]:
-                guides.index(old)
-            ref = versions.fingerprint(old)
-            require((ref.edition, ref.version, ref.digest) == (row["edition"], row["version"], row["digest"]),
-                    f"{archive}: {row['path']} 버전 색인 불일치")
-    return guides.references(items)
+    for key, row in versions.read_index(m, optional=True).items():
+        ref, _ = validate_bundle(versions.load_archive(m, row["path"]))
+        where = f"{versions.INDEX}: {row['path']}"
+        require((ref.edition, ref.version) == key, f"{where} 식별자 불일치 (기대 {key}, 실제 {(ref.edition, ref.version)})")
+        require(ref.digest == row.get("digest"), f"{where} {key} SHA-256 지문 누락 또는 불일치")
+    return current, index
+
+
+def verify(root: Path) -> dict:
+    """빌드 훅과 파생판 준비 도구에는 검증된 기본판의 가이드 색인을 반환한다."""
+    _, index = _verify(root)
+    return index
 
 
 def verify_wheel(root: Path, wheel: Path, index: dict) -> None:
@@ -170,13 +172,12 @@ def main() -> int:
     failed = False
     for root in args.roots:
         try:
-            idx = verify(root)
+            ref, idx = _verify(root)
             if args.upstream:
                 from tools.prepare_edition import compare
                 compare(args.upstream, root)
             if args.wheel:
                 verify_wheel(root, args.wheel, idx)
-            ref = versions.fingerprint(standard.load_manifest(root / "standard"))
             print(f"PASS {root} {ref.edition} {ref.version} {ref.digest} ko/en={len(idx['ko'])}")
         except (AutodocsError, OSError, BadZipFile, KeyError, ValueError, TypeError, AttributeError) as exc:
             failed = True

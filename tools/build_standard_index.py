@@ -4,27 +4,19 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from autodocs.features import checks
-from autodocs.foundation import AutodocsError, ManifestInvalid, norm_rel, safe_path
+from autodocs.features.release import validate_bundle
+from autodocs.foundation import AutodocsError, norm_rel
 from autodocs.platform import standard, versions, yaml_io
 
 
 def build(root: Path, archives: list[str]) -> dict:
     default = standard.load_manifest(root)
-    checks.bind(default)
-    seen = {versions.identity(default["standard"])}
+    validate_bundle(default)
     entries = []
     for rel in sorted(archives):
-        model = standard.load_manifest(safe_path(root, rel))
-        checks.bind(model)
-        ref = versions.fingerprint(model)
-        key = ref.edition, ref.version
-        if key in seen:
-            raise ManifestInvalid(f"배포판과 버전 중복: {key}")
-        if versions.marker_path(model) != versions.marker_path(default):
-            raise ManifestInvalid(f"{rel}의 compliance.marker.path가 기본판과 다릅니다")
-        seen.add(key)
+        ref, _ = validate_bundle(versions.load_archive(default, rel))
         entries.append({"edition": ref.edition, "version": ref.version, "path": norm_rel(rel), "digest": ref.digest})
+    versions.index_entries(default, entries)
     return {"versions": entries}
 
 
