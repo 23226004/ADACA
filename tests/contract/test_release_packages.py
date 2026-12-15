@@ -53,6 +53,19 @@ def test_clean_archives(packages):
     release.verify_wheel(root, wheel, release.verify(root))
 
 
+def test_editable_exposes_src_without_relying_on_pytest_pythonpath(release_root, tmp_path):
+    dest = tmp_path / "editable"
+    dest.mkdir()
+    subprocess.run([sys.executable, "-I", "-c",
+                    "import sys, hatchling.build; hatchling.build.build_editable(sys.argv[1])", dest],
+                   cwd=release_root, check=True)
+    wheel, = dest.glob("*.whl")
+    with ZipFile(wheel) as archive:
+        paths = [Path(line).resolve() for name in archive.namelist() if name.endswith(".pth")
+                 for line in archive.read(name).decode().splitlines()]
+    assert paths == [(release_root / "src").resolve()]
+
+
 @pytest.mark.parametrize("combined", [False, True])
 def test_cli_rejects_other_edition_at_same_version(packages, tmp_path, combined):
     root, src, wheel = packages

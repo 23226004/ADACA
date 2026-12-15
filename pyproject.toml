@@ -22,6 +22,8 @@ skip-excluded-dirs = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/autodocs"]
+# Editable installs need the source root even when release discovery is disabled.
+dev-mode-dirs = ["src"]
 exclude = ["**"]
 skip-excluded-dirs = true
 
