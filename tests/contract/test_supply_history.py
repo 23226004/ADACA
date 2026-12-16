@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from autodocs.foundation import ManifestInvalid
+from tests.contract.release_versions import next_patch, set_engine, set_plugin
 from tools import artifact_versions as av, release_candidate as rc, release_files as rf
 
 OLD = "src/autodocs/customization/__init__.py"
@@ -78,7 +79,7 @@ def test_bad_evidence_fails_closed(release_root, pin_supply, case):
         if case in ("tree", "commit", "repository", "channel"):
             data[case] = "wrong"
         if case == "version":
-            data["engine"] = "9.9.9"
+            data["engine"] = next_patch(data["engine"])
         raw = json.dumps(data).encode()
         if case == "duplicate":
             raw = b'{"files":{},' + raw[1:]
@@ -110,9 +111,8 @@ def test_compare_each_revision_with_its_own_inventory(release_root, pin_supply, 
         monkeypatch.setattr(rf, "BUILD", [*rf.BUILD, OLD])
     monkeypatch.setattr(rf, "MODULES", modules)
     if bump:
-        for rel in ("pyproject.toml", "uv.lock", av.PLUGIN):
-            f = root / rel
-            f.write_text(f.read_text().replace("0.2.0", "0.2.1"))
+        set_engine(root, next_patch(receipt["engine"]["version"]))
+        set_plugin(root, next_patch(receipt["plugin"]["version"]))
     current = commit(root)
     assert av.historical(root, prior, approvals=folder) == receipt
     history = av.trusted_history(root, receipt, current, prior, None, approvals=folder)
