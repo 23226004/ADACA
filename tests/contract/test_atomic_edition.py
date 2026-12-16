@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import errno
-import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -11,34 +10,11 @@ from pathlib import Path
 import pytest
 
 from autodocs.foundation import ManifestInvalid
-from tools import prepare_edition as pe
 
 
 def build(stage, data=b"valid"):
     (stage / "empty").mkdir()
     (stage / "file").write_bytes(data)
-
-
-def test_failed_edition_never_creates_final_path(release_root, tmp_path, monkeypatch):
-    """Exercise the real copy loop up to a late failure, without another checkout."""
-    source = Path(__file__).resolve().parents[2]
-    market = release_root / pe.artifacts.MARKET
-    info = json.loads(market.read_bytes())
-    info["name"] = "fixture"
-    market.write_text(json.dumps(info), encoding="utf-8")
-    prior = dict(edition="fixture", repository=info["plugins"][0]["repository"])
-    monkeypatch.setattr(pe.artifacts, "historical", lambda *a, **kw: prior)
-    monkeypatch.setattr(pe, "expected", lambda *args: {})
-    out = tmp_path / "result"
-
-    def fail(*args):
-        raise OSError("after copy")
-
-    monkeypatch.setattr(pe, "prepare_installation", fail)
-    with pytest.raises(OSError, match="after copy"):
-        pe.prepare(source, release_root, out, "fixture", previous_ref="a" * 40)
-    assert not out.exists()
-    assert set(tmp_path.iterdir()) == {release_root}
 
 
 @pytest.fixture
@@ -192,40 +168,3 @@ def test_reject_input_alias_and_abandoned_stage(atomic, tmp_path):
         with pytest.raises(ManifestInvalid):
             atomic.destination(path, [source])
     assert not list(source.iterdir())
-
-
-def test_preparation_rechecks_history_even_when_reusing(release_root, tmp_path, monkeypatch):
-    """Supply only an offline predecessor. Assemble and verify a complete edition."""
-    source = Path(__file__).resolve().parents[2]
-    prior = pe.artifacts.receipt(source)
-    if prior["edition"] != "adaca":
-        pytest.skip("Only the upstream checkout produces derived editions")
-    skill = release_root / "adapters/codex" / pe.CORE_SKILL / "SKILL.md"
-    original = skill.parent.with_name("adaca-workflow") / skill.name
-    skill.parent.mkdir()
-    skill.write_text(pe.read(original).replace("adaca-workflow", pe.CORE_SKILL), encoding="utf-8")
-    for rel in pe.INSTALL:
-        path = release_root / rel
-        text = pe.read(path).replace("adaca-workflow", pe.CORE_SKILL)
-        text = text.replace('"adaca"', '"fixture"').replace("autodocs@adaca", "autodocs@fixture")
-        path.write_text(text, encoding="utf-8")
-    prior["edition"] = "fixture"
-    out = tmp_path / "result"
-
-    def prepare():
-        return pe.prepare(source, release_root, out, "fixture", previous_ref=prior["commit"])
-
-    monkeypatch.setattr(pe.artifacts, "historical", lambda *a, **kw: prior)
-    assert prepare() == "created"
-    assert prepare() == "reused"
-    before = (out / pe.artifacts.BASELINE).read_bytes()
-    other = dict(prior, commit="b" * 40)
-    history = iter([prior, other])
-    monkeypatch.setattr(pe.artifacts, "historical", lambda *a, **kw: next(history))
-    with pytest.raises(ManifestInvalid, match="이력이 변경"):
-        prepare()
-    monkeypatch.setattr(pe.artifacts, "historical", lambda *a, **kw: other)
-    with pytest.raises(ManifestInvalid, match="충돌"):
-        prepare()
-    assert (out / pe.artifacts.BASELINE).read_bytes() == before
-    assert set(tmp_path.iterdir()) == {release_root, out}

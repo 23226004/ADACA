@@ -125,9 +125,9 @@ sequenceDiagram
 1. `workflow` 명령은 대상 프로젝트가 채택한 표준을 선택한다. PLAN의 읽을 문서는 해당 버전의 `docs.types`에서 찾는다. 동작 ID는 허용 목록으로 확인하고 안내에만 쓴다.
 2. [단계별 가이드](../guides/applying-engineering-principles.md)의 조건·질문·근거에 [지도](../guides/software-engineering-principles-map.md)의 갈래와 [목록](../guides/software-engineering-principles-catalog.md)의 정의를 연결한다. `retry`를 고르면 `review.retry.design`이 `map.soc`와 `map.retry`를 거쳐 `principle.soc`와 `principle.idempotency`를 가리킨다. 업무 증거 판정은 담당자가 맡는다.
 3. 소스와 플러그인은 `docs/guides/`, 휠은 `autodocs/guides/`, 이전 표준은 자체 `guides/`에서 읽는다. [휠 빌드](../../hatch_build.py)는 한·영 ID와 연결을 확인한 뒤 언어별 `ID → 파일#앵커` 색인을 생성한다. 실행 시 색인과 실제 항목을 대조한다. 잘못된 고정 지문은 버전 선택에서 차단한다. 버전 선택에 성공했어도 가이드가 없으면 해당 검토는 미확인이다.
-4. [파생판 준비](../../tools/prepare_edition.py)는 원본 식별자와 지문을 기록하고 전용 UI 가이드 및 그 참조를 제외한다. 소프트웨어 DESIGN은 유지한다. [배포 검증](../../tools/verify_release.py)은 배포판마다 선언·스킬·명령·훅·설치 자료를 대조한다. `--upstream`은 공통 파일 해시와 허용된 변경을, `--wheel`은 휠 내부 파일과 색인을 비교한다. 다른 저장소는 실행 시 필요하지 않다.
+4. [파생판 준비](../../tools/prepare_edition.py)는 원본 식별자와 지문을 기록하고 전용 UI 가이드 및 그 참조를 제외한다. 소프트웨어 DESIGN은 유지한다. [배포 검증](../../tools/verify_release.py)은 배포판마다 선언·스킬·명령·훅·설치 자료를 대조한다. `--upstream`은 [검토 입력](../../tools/edition_inputs.py)과 최종 Git 커밋을 받아 공통 파일의 경로·역할·모드·내용을, `--wheel`은 휠 내부 파일과 색인을 비교한다. 단독 빌드 검사는 다른 저장소 없이 실행한다. 원본 대조에는 두 저장소와 외부 SQLite 이력이 필요하다.
 
-5. 배포판 식별자와 Claude 마켓플레이스 이름을 대조하고 README의 현재 표준 표기를 검사한다. 파생판 준비 시 README의 설치 예시와 이력을 유지하고 표준 버전과 복구 안내를 갱신한다. 원본 대조 시 버전 색인의 배포판이 후보와 같은지 확인한다. 저장소별 버전 이력과 [ADR-001](../adr/ADR-001.md)에 따라 복구할 원본을 선택한다.
+5. 배포판 식별자와 Claude 마켓플레이스 이름을 대조하고 README의 현재 표준 표기를 검사한다. 파생판 준비 시 대상의 설치 예시·복구 안내·이력을 유지한다. [버전 처리](../../tools/edition_versions.py)는 원본의 엔진 버전 두 곳과 대상의 플러그인 버전, README와 컨텍스트의 현재 안내만 갱신한다. 실제 지문은 변경된 바이트와 모드로 계산한다. 원본 대조 시 버전 색인의 배포판이 후보와 같은지 확인한다. 저장소별 버전 이력과 [ADR-001](../adr/ADR-001.md)에 따라 복구할 원본을 선택한다.
 
 ### 설치 버전과 기존 설치 검증
 

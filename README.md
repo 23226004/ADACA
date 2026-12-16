@@ -195,7 +195,7 @@ Keep published files immutable. After a receipt-only refresh point to the origin
 <a id="supply-history"></a>
 #### 과거 공급본 확인 / Verifying a previous delivery
 
-위 예시는 목록 도입 전 0.1.0에서 처음 전환할 때 사용한다. 직전 공급본이 v2이면 `tools.artifact_versions`, `tools.check_upgrade`, `tools.release_candidate`(후보 생성과 재검사), `tools.prepare_edition`에 `--supply-approvals "$APPROVALS"`를 추가한다. 승인 담당이 관리하는 저장소 밖의 최신 SQLite 이력 파일을 읽기 전용으로 연다. 아래 디렉터리 형식은 오프라인 대조에만 사용한다. 원본 기록이나 승인이 빠지면 작업을 중단한다.
+위 예시는 목록 도입 전 0.1.0에서 처음 전환할 때 사용한다. 직전 공급본이 v2이면 `tools.artifact_versions`, `tools.check_upgrade`, `tools.release_candidate`(후보 생성과 재검사)에 `--supply-approvals "$APPROVALS"`를 추가한다. 승인 담당이 관리하는 저장소 밖의 최신 SQLite 이력 파일을 읽기 전용으로 연다. 아래 디렉터리 형식은 오프라인 대조에만 사용한다. 원본 기록이나 승인이 빠지면 작업을 중단한다.
 
 The commands above cover the initial transition from unmarked 0.1.0. For each v2 delivery, add `--supply-approvals "$APPROVALS"` to receipt generation, upgrade checks, candidate build and recheck, and edition preparation. Use the current SQLite ledger outside the input repositories in read-only mode. The directory format below is for offline comparisons only. Stop if evidence is missing.
 
@@ -261,7 +261,7 @@ Keep the same approval and attempt IDs for the actions below. Stop on lost respo
 
 #### 파생판 생성과 재시도 / Preparing and retrying a derived edition
 
-원본 체크아웃에서 `tools.prepare_edition`을 실행한다. 두 저장소와 승인 자료 밖에 있는 로컬 출력 경로를 지정한다. 검증이 끝나면 기존 경로를 교체하지 않는 이름 변경으로 한 번만 공개한다. 이 기능을 지원하지 않는 파일시스템에서는 중단한다.
+검토한 도구 체크아웃에서 `tools.prepare_edition`을 실행한다. 파생판은 구형 직전 기록에도 외부 SQLite 승인 이력과 [검토 입력](#edition-inputs)이 필요하다. 두 저장소와 승인 자료 밖에 있는 로컬 출력 경로를 지정한다. 검증이 끝나면 기존 경로를 교체하지 않는 이름 변경으로 한 번만 공개한다. 이 기능을 지원하지 않는 파일시스템에서는 중단한다.
 
 | 결과 / Result | 다음 행동 / Next action |
 |---|---|
@@ -272,7 +272,7 @@ Keep the same approval and attempt IDs for the actions below. Stop on lost respo
 
 강제 종료 뒤 남은 `.autodocs-edition-*`는 최종 결과로 사용하지 않는다. 소유자와 실행 종료를 확인하기 전에는 정리하지 않는다.
 
-Run from the upstream checkout with a local destination outside both repositories and the approval store. Publication requires an atomic rename that cannot overwrite an existing path. Leave abandoned staging folders alone until their owner and termination are confirmed.
+Run from a reviewed tool checkout with a local destination outside both repositories and the approval store. Supply the [reviewed inputs](#edition-inputs) and external SQLite history even for legacy deliveries. Publication requires an atomic rename that cannot overwrite an existing path. Leave abandoned staging folders alone until their owner and termination are confirmed.
 
 <!-- /artifact-upgrade -->
 
@@ -303,14 +303,36 @@ python -m tools.verify_release . --wheel dist/autodocs-0.3.0-py3-none-any.whl --
 
 이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 원본에서는 `python -m tools.build_standard_index versions/0.1.0 versions/0.2.0`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
 
-파생판은 검증한 원본 체크아웃에서 별도 디렉터리에 만든다. `<edition>`에는 파생판 마켓플레이스 이름을 쓰고 `PREVIOUS`에는 **파생판 자체의 직전 공급 커밋**을 지정한다. 첫 전환 후 플러그인을 올릴 때는 `--plugin-version`으로 새 버전을 지정한다. 원본과 파생판의 기존 파일은 보존한다. 설치 자료가 가리키는 저장소와 실제 배포 대상을 게시 전에 확인한다.
+<a id="edition-inputs"></a>
+### 파생판 생성과 최종 커밋 검증 / Reviewed edition inputs
+
+[ADR-006](docs/adr/ADR-006.md)에 따라 생성과 검증에 **같은 외부 검토 JSON**을 표준 입력으로 전달한다. 기존 `--edition`, `--previous-ref`, `--previous-plugin-ref`, `--plugin-version`은 이 입력으로 대체한다. 검토자가 `SOURCE`와 `TARGET`의 `origin`을 확인하고 대상의 `origin/main`을 두 실행 전에 각각 갱신한다. 명령은 로컬 Git 객체만 읽는다. 도구 체크아웃과 비교 원본은 다른 커밋이어도 된다.
+
+Pass **the same externally reviewed JSON** on stdin twice. Use a trusted tool checkout and refresh the destination's `origin/main` before each run. The commands read local commits only. Keep the source pin, destination base and confirmed deliveries independent of the final candidate. [ADR-006 in English](docs/adr/ADR-006.en.md)
+
+| JSON 객체 / Object | 필수 키 / Required keys | 근거 / Evidence |
+|---|---|---|
+| `source` | `repository`, `commit`, `edition`, `version`, `digest` | 검토한 원본의 표준 / Pinned upstream standard |
+| `target` | `repository`, `edition`, `base_sha`, `main_sha` | 대상 설정·문서 기준과 검토한 기본 브랜치 / Target base and reviewed main |
+| `goals` | `standard`, `digest`, `engine`, `plugin`, `channel` | 대상 표준 버전·지문과 독립 목표 / Target standard version and digest, independent versions and `both`, `engine` or `plugin` |
+| `prior.engine`, `prior.plugin` | `commit`, `version`, `format`, `sha256`, `approval_id`, `record_sha256` | SQLite의 채널별 최신 공급 확인. `fingerprint`의 두 키를 펼친다 / Latest delivered heads with flattened fingerprint fields. Use JSON `null` for `record_sha256` only with `v1` |
+
+저장소는 `https://github.com/OWNER/REPO`, 커밋은 소문자 40자리, 지문·승인 ID는 소문자 64자리, 버전은 `major.minor.patch`로 작성한다. `REVIEW`는 후보 밖에서 검토한 원문, `APPROVALS`는 읽기 전용으로 여는 외부 SQLite 파일이다. [입력 계약](tools/edition_inputs.py) · [실행 예제를 포함한 테스트](tests/contract/test_edition_inputs.py)
+
+Use canonical GitHub HTTPS URLs without `.git`, full lowercase 40-digit commit IDs, 64-digit digests and approval IDs, and three-part versions. Set `REVIEW` to the external record and `APPROVALS` to the SQLite ledger. Apply only the reviewed output changes to the destination base. Preserve local files absent from the output. Pin `CANDIDATE` to the full final commit before the second command.
 
 ```bash
-python -m tools.prepare_edition ../downstream ../candidate --edition <edition> --previous-ref "$PREVIOUS"
-python -m tools.verify_release ../candidate --upstream .
+python -m tools.prepare_edition "$TARGET" "$OUT" --source "$SOURCE" \
+  --review-input - --supply-approvals "$APPROVALS" < "$REVIEW"
+
+# Review and commit the allowed changes in TARGET, then set CANDIDATE.
+python -m tools.verify_release "$TARGET" --upstream "$SOURCE" --candidate "$CANDIDATE" \
+  --review-input - --supply-approvals "$APPROVALS" < "$REVIEW"
 ```
 
-파생판을 준비할 때는 기존 저장소의 README에 있는 설치 명령과 팀 설정을 유지하고, 현재 표준 표기와 복구 안내를 갱신한다. 배포판 이름은 Claude 마켓플레이스 이름과 일치해야 한다. 이전 판의 채택 근거는 해당 저장소의 마커·매니페스트·Git 이력에서 확인한다. 배포판과 지문이 없는 과거 자료는 원본 커밋에서 복구하고 다른 배포판의 색인을 복제하지 않는다.
+대상 기준에 허용된 변경만 반영하고 출력에 없는 고유 파일은 유지한다. `CANDIDATE`에는 그 결과를 검토한 최종 커밋을 지정한다. 엔진과 플러그인의 목표가 다르면 두 버전이 따로 표기된 안내를 대상 기준에 먼저 준비한다. 표준 변경은 별도로 이관한다. 두 명령의 `review` 해시와 도구 커밋을 대조한다. `-dirty`가 붙은 실행은 개발용이다.
+
+Compare the reported review hashes and tool commits. Treat dirty tool checkouts as development runs. Separate engine and plugin goals require distinct version slots in the destination instructions. Run standalone package checks separately. A successful comparison does not authorize delivery.
 
 ### 프로젝트가 채택한 표준으로 검사하기
 

@@ -6,20 +6,28 @@ import hashlib
 import json
 import shutil
 import signal
+import sys
 from dataclasses import asdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from autodocs.features import profile
-from autodocs.foundation import safe_path
+from autodocs.foundation import ManifestInvalid, safe_path
 from autodocs.platform import standard, versions, yaml_io
 from tools import artifact_versions as artifacts
-from tools import atomic_output, release_files
+from tools import atomic_output, edition_inputs, edition_versions, release_files, supply_ledger
 from tools.verify_release import ARTIFACT_ERRORS, read, readme_version, require, verify
 
 CORE_SKILL = "adaca-core-workflow"
 COMMON = ("src/autodocs", "standard/templates", "bin", "commands", "hooks", "skills")
 INSTALL = ("README.md", "install.sh", "install.ps1", ".claude-plugin/marketplace.json", ".claude-plugin/plugin.json")
 IGNORE = shutil.ignore_patterns("*.pyc", "__pycache__", ".DS_Store", ".pytest_cache", "release-baseline.json")
+
+
+def _tool(root, name):
+    path = release_files.regular(root, name)
+    return dict(role="tool", mode="100755" if path.stat().st_mode & 0o111 else "100644",
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 def hashes(root: Path) -> dict:
@@ -29,7 +37,11 @@ def hashes(root: Path) -> dict:
               or (name in release_files.BUILD and name not in ("README.md", ".standard/project.yaml"))}
     for name in ("tools/release_candidate.py", "tools/check_upgrade.py", "tools/manage_supply.py",
                  "tools/install_paths.py", "tools/prepare_edition.py", "tools/atomic_output.py"):
-        common[name] = hashlib.sha256(release_files.regular(root, name).read_bytes()).hexdigest()
+        common[name] = _tool(root, name)
+    # Older comparison commits predate the two review helpers.
+    for name in ("tools/edition_inputs.py", "tools/edition_versions.py"):
+        if (root / name).exists():
+            common[name] = _tool(root, name)
     return common
 
 
@@ -60,17 +72,33 @@ def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
     return result
 
 
-def compare(source: Path, target: Path) -> None:
+def compare(source: Path, target: Path, review: edition_inputs.EditionInputs | None = None) -> None:
     model = standard.load_manifest(target / "standard")
     edition = model["standard"]["edition"]
     for owner, version in versions.read_index(model, optional=True):
         require(owner == edition, f"{edition}의 색인에 다른 배포판이 있습니다: {owner} {version}")
-    wanted = expected(source, edition, model["adapters"]["claude"]["repository"])
+    require(review is not None, "AC-06: 검토 입력 필요")
+    repo = model["adapters"]["claude"]["repository"]
+    require(edition == review.target.edition and
+            repo == review.target.repository.removeprefix("https://github.com/"),
+            "review: 대상 판·저장소 불일치")
+    require(versions.fingerprint(model) == review.target_standard(), "review: 대상 표준 지문 불일치")
+    wanted = expected(source, edition, repo)
     for rel, content in wanted.items():
-        require((target / rel).read_bytes() == content.encode("utf-8"), f"허용되지 않은 변경: {rel}")
+        path = release_files.regular(target, rel)
+        require(path.read_bytes() == content.encode("utf-8") and not path.stat().st_mode & 0o111,
+                f"허용되지 않은 내용 또는 모드 변경: {rel}")
     left, right = hashes(source), hashes(target)
+    for name in edition_versions.ENGINE_FILES:
+        original = (source / name).read_bytes()
+        actual = (target / name).read_bytes()
+        expected_bytes = edition_versions.verify_version(name, original, actual, review.goals.engine)
+        # Only the comparison copy changes. Inventory and v2 consume real bytes.
+        left[name] = dict(left[name], sha256=hashlib.sha256(expected_bytes).hexdigest())
     differences = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
-    require(not differences, f"공통 파일 해시 불일치: {differences}")
+    if differences:
+        name = differences[0]
+        raise ManifestInvalid(f"공통 파일 불일치 {name}: 기대 {left.get(name)}, 실제 {right.get(name)}")
 
 
 def edition_readme(text: str, edition: str, version: str) -> str:
@@ -116,7 +144,7 @@ def write_candidate_marker(downstream: Path, out: Path) -> None:
 
 def prepare_installation(source: Path, downstream: Path, out: Path, prior: dict | None,
                          plugin_version: str | None) -> None:
-    """마켓 이름·URL·작성자는 대상 저장소에서, 직전 지문은 해당 배포판 이력에서 가져온다."""
+    """Legacy ADR-002 marketplace migration before pinning a base. Never import upstream prose."""
     baseline = downstream / artifacts.BASELINE
     if prior is not None:
         (out / artifacts.BASELINE).write_text(json.dumps(prior, indent=2) + "\n", encoding="utf-8")
@@ -134,60 +162,9 @@ def prepare_installation(source: Path, downstream: Path, out: Path, prior: dict 
     for path, data in ((artifacts.MARKET, market), (artifacts.PLUGIN, plugin)):
         (out / path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    # 기존 팀 설정과 명령은 보존하고 공통 갱신 안내만 동기화한다.
-    start, end = "<!-- artifact-upgrade -->", "<!-- /artifact-upgrade -->"
-    original = read(source / "README.md")
-    block = original[original.index(start):original.index(end) + len(end)]
-    original_market = json.loads(read(source / artifacts.MARKET))
-    block = block.replace(f"EDITION={original_market['name']}\n", f"EDITION={market['name']}\n")
-    block = block.replace(original_market["plugins"][0]["repository"], entry["repository"])
-    path = out / "README.md"
-    text = read(path)
-    if start in text:
-        require(text.count(start) == text.count(end) == 1 and text.index(start) < text.index(end),
-                "README.md: 설치 갱신 안내 범위 오류")
-        text = text[:text.index(start)] + block + text[text.index(end) + len(end):]
-    else:
-        heading = "### CLI 로 (플러그인 없이, CI 등)"
-        require(text.count(heading) == 1, "README.md: CLI 설치 안내 위치를 확인하세요")
-        text = text.replace(heading, block + "\n\n" + heading)
-    old = ". 새 버전을 배포할 때는 `plugin.json` 과 `marketplace.json` 의 `version` 을 올려야 기존 사용자에게 반영된다."
-    path.write_text(text.replace(old, "."), encoding="utf-8")
-
-
-def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
-            previous_ref: str | None = None, plugin_version: str | None = None,
-            previous_plugin_ref: str | None = None,
-            approvals: Path | None = None) -> str:
-    inputs = [source, downstream]
-    if approvals is not None:
-        inputs.append(approvals)
-    out = atomic_output.destination(out, inputs)
-    verify(source)
-    market = json.loads(read(downstream / ".claude-plugin/marketplace.json"))
-    require(market["name"] == edition, "파생판 마켓플레이스 이름 불일치")
-    repo = market["plugins"][0]["repository"].removeprefix("https://github.com/")
-    content = expected(source, edition, repo)
-    require(previous_ref, "파생판의 직전 공급 커밋을 지정하세요")
-    if approvals is not None:
-        require(not approvals.resolve().is_relative_to(source.resolve()), "원본 저장소 외부 승인 디렉터리 필요")
-    prior = artifacts.historical(downstream, previous_ref, previous_plugin_ref, approvals=approvals)
-    require((prior["edition"], prior["repository"]) == (edition, market["plugins"][0]["repository"]),
-            "파생판 직전 공급 이력 불일치")
-
-    def build_and_validate(stage: Path) -> None:
-        _assemble(source, downstream, stage, content, prior, plugin_version)
-        verify(stage, files=release_files.inventory(stage))
-        compare(source, stage)
-        require(artifacts.receipt(stage) == prior, "파생판 공급 기록 불일치")
-        current = artifacts.historical(downstream, previous_ref, previous_plugin_ref, approvals=approvals)
-        require(current == prior, "생성 중 파생판 직전 공급 이력이 변경되었습니다")
-
-    return atomic_output.publish(out, build_and_validate)
-
 
 def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str],
-              prior: dict, plugin_version: str | None) -> None:
+              prior: dict, review: edition_inputs.EditionInputs) -> None:
     # Only propagate approved common runtime files. Guides, adapters and
     # historical bundles are resolved again for the destination edition.
     for rel, path in release_files.source_files(source).items():
@@ -203,13 +180,18 @@ def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str]
     for name in INSTALL:
         (out / name).parent.mkdir(exist_ok=True)
         shutil.copy2(downstream / name, out / name)
-    prepare_installation(source, downstream, out, prior, plugin_version)
+    goals = review.goals
+    (out / artifacts.BASELINE).write_text(json.dumps(prior, indent=2) + "\n", encoding="utf-8")
+    for name in (*edition_versions.ENGINE_FILES, artifacts.PLUGIN):
+        path = out / name
+        goal = goals.plugin if name == artifacts.PLUGIN else goals.engine
+        path.write_bytes(edition_versions.replace_version(name, path.read_bytes(), goal))
+    for name, data in edition_versions.documents(downstream, goals, review.target.edition).items():
+        shutil.copy2(downstream / name, out / name)
+        (out / name).write_bytes(data)
     for rel, text in content.items():
         (out / rel).parent.mkdir(exist_ok=True, parents=True)
         (out / rel).write_text(text, encoding="utf-8")
-    readme = out / "README.md"
-    info = yaml_io.load(out / "standard/manifest.yaml")["standard"]
-    readme.write_text(edition_readme(read(readme), info["edition"], info["version"]), encoding="utf-8")
     # 파생판 고유의 설명과 호출 이름은 유지하고 공통 조회 절차만 연결한다.
     rel = f"adapters/codex/{CORE_SKILL}/SKILL.md"
     skill = read(downstream / rel)
@@ -223,24 +205,96 @@ def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str]
         skill = skill.replace(marker, marker + "\n" + block + "\n", 1)
     (out / rel).parent.mkdir(parents=True)
     (out / rel).write_text(skill, encoding="utf-8")
-    context = out / "docs/context/project-context.md"
-    name = read(readme).splitlines()[0].removeprefix("# ")
-    body = read(context).replace("adaca-workflow", CORE_SKILL)
-    context.write_text(body.replace("# 프로젝트 컨텍스트 — autodocs", f"# 프로젝트 컨텍스트 — {name}", 1),
-                       encoding="utf-8")
     write_candidate_marker(downstream, out)
+
+
+def _check_target(base, candidate, review):
+    goals = review.goals
+    plugin = artifacts.PLUGIN
+    edition_versions.verify_version(plugin, (base / plugin).read_bytes(), (candidate / plugin).read_bytes(),
+                                    goals.plugin)
+    docs = edition_versions.documents(base, goals, review.target.edition)
+    for name in (*INSTALL, edition_versions.CONTEXT):
+        before = release_files.regular(base, name)
+        after = release_files.regular(candidate, name)
+        if name != plugin:
+            expected_bytes = docs[name] if name in docs else before.read_bytes()
+            require(after.read_bytes() == expected_bytes, f"{name}: 대상 설정 또는 현재 안내 불일치")
+        require((before.stat().st_mode ^ after.stat().st_mode) & 0o111 == 0, f"{name}: 실행 모드 변경")
+
+
+def _validate(source, base, root, review, prior, rows):
+    compare(source, root, review)
+    _check_target(base, root, review)
+    require(artifacts.receipt(root) == prior, "review: 직전 공급 기록 불일치")
+    files = release_files.inventory(root)
+    channel = review.goals.channel
+    verify(root, files=files, history=rows, channel=channel)
+    if channel != "both":
+        other = "plugin" if channel == "engine" else "engine"
+        original = rows[other]
+        require(original is not None and original == artifacts.projection(root, files, other),
+                f"review: 제외한 {other} 채널 변경 또는 비교 근거 부족")
+        require(getattr(review.goals, other) == getattr(review, other).version,
+                f"review: 제외한 {other} 버전 변경")
+
+
+def prepare(source_repo: Path, target_repo: Path, approvals: Path, raw: bytes, *,
+            out: Path | None = None, candidate: str | None = None) -> str:
+    """Generate a private stage or examine an independent final commit, never a working tree."""
+    require((out is None) != (candidate is None), "출력 또는 최종 후보 중 하나만 지정하세요")
+    review = edition_inputs.parse(raw)
+    tool = Path(__file__).resolve().parents[1]
+    head = artifacts._git(tool, "rev-parse", "HEAD").decode().strip()
+    if artifacts._git(tool, "status", "--porcelain", "--", "tools", "src/autodocs"):
+        head += "-dirty"
+    supply_ledger.external(approvals, source_repo)
+    edition_inputs.check_refs(review, source_repo, target_repo, candidate)
+    prior, rows = edition_inputs.history(review, target_repo, approvals)
+    with TemporaryDirectory() as folder:
+        source, base = Path(folder) / "source", Path(folder) / "base"
+        for repo, sha, root, pin in ((source_repo, review.source.commit, source, review.source),
+                                     (target_repo, review.target.base_sha, base, review.target)):
+            require(artifacts.export_commit(repo, sha, root) == sha, "review: Git 커밋 불일치")
+            require(artifacts._identity(root) == dict(edition=pin.edition, repository=pin.repository),
+                    "review: 마켓과 저장소 불일치")
+        verify(source)
+        require(versions.fingerprint(standard.load_manifest(source / "standard")) == review.source.standard(),
+                "review: 원본 표준 불일치")
+        require(versions.fingerprint(standard.load_manifest(base / "standard")) == review.target_standard(),
+                "review: 기준 표준 변경은 별도 이관 필요")
+
+        def validate(root):
+            _validate(source, base, root, review, prior, rows)
+            edition_inputs.check_refs(review, source_repo, target_repo, candidate)
+            require(edition_inputs.history(review, target_repo, approvals) == (prior, rows),
+                    "review: 검증 중 직전 원본 변경")
+
+        if candidate is not None:
+            final = Path(folder) / "final"
+            require(artifacts.export_commit(target_repo, candidate, final) == candidate, "review: 후보 SHA 오류")
+            validate(final)
+            tree = artifacts._git(target_repo, "rev-parse", candidate + "^{tree}").decode().strip()
+            status = f"AC-06 candidate={candidate} tree={tree}"
+        else:
+            dest = atomic_output.destination(out, [source_repo, target_repo, approvals])
+            content = expected(source, review.target.edition, review.target.repository.removeprefix("https://github.com/"))
+
+            def build(stage):
+                _assemble(source, base, stage, content, prior, review)
+                validate(stage)
+
+            status = f"{atomic_output.publish(dest, build)} {dest}"
+    return f"{status} review={review.review_sha256} channel={review.goals.channel} tool={head}"
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("downstream", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--source", type=Path, default=Path.cwd())
-    parser.add_argument("--edition", required=True)
-    parser.add_argument("--previous-ref", required=True, help="파생판 직전 공급 커밋")
-    parser.add_argument("--previous-plugin-ref", help="플러그인의 직전 공급 커밋이 다른 경우 지정")
-    parser.add_argument("--plugin-version", help="파생판이 별도로 올릴 플러그인 버전")
-    parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--review-input", choices=["-"], required=True, help="표준 입력으로 검토 JSON 전달")
+    parser.add_argument("--supply-approvals", type=Path, required=True, help="저장소 밖 SQLite 직전 공급 이력")
     args = parser.parse_args()
 
     def cancel(signum, frame):
@@ -248,10 +302,9 @@ if __name__ == "__main__":
 
     signal.signal(signal.SIGTERM, cancel)
     try:
-        status = prepare(args.source, args.downstream, args.output, args.edition,
-                         previous_ref=args.previous_ref, plugin_version=args.plugin_version,
-                         previous_plugin_ref=args.previous_plugin_ref, approvals=args.supply_approvals)
-        print(f"PASS {status} {args.output}")
+        status = prepare(args.source, args.downstream, args.supply_approvals, sys.stdin.buffer.read(),
+                            out=args.output)
+        print(f"PASS {status}")
     except KeyboardInterrupt:
         parser.exit(130, "CANCEL 파생판 생성 중단\n")
     except ARTIFACT_ERRORS as exc:
