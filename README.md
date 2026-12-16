@@ -242,6 +242,21 @@ Keep the same approval and attempt IDs for the actions below. Stop on lost respo
 | `confirm --market-commit "$OBSERVED_SHA"` | 실제 마켓 커밋 일치 시 플러그인만 갱신 / Advance only the plugin after matching the observed commit. |
 | `not-delivered --reference "$EXTERNAL_AUDIT_ID"` | 담당자가 외부 미공급을 확인한 경우에만 근거를 남기고 새 시도 ID로 재개 / Operator attestation of confirmed absence permits a new attempt ID. A timeout is insufficient. |
 
+#### 파생판 생성과 재시도 / Preparing and retrying a derived edition
+
+원본 체크아웃에서 `tools.prepare_edition`을 실행한다. 두 저장소와 승인 자료 밖에 있는 로컬 출력 경로를 지정한다. 검증이 끝나면 기존 경로를 교체하지 않는 이름 변경으로 한 번만 공개한다. 이 기능을 지원하지 않는 파일시스템에서는 중단한다.
+
+| 결과 / Result | 다음 행동 / Next action |
+|---|---|
+| `PASS created` | 검증된 새 결과를 사용한다. Use the new validated tree. |
+| `PASS reused` | 기존 결과를 그대로 사용한다. The existing tree matched a freshly validated candidate, including history, file contents and modes. |
+| 충돌 / Conflict | 기존 경로를 보존하고 입력을 확인한 뒤 새 경로를 지정한다. Preserve the existing result, review inputs and choose a new path. |
+| 중단·응답 유실 / Interrupted or response lost | 같은 입력과 최종 경로로 다시 실행한다. Retry with the same inputs and destination. |
+
+강제 종료 뒤 남은 `.autodocs-edition-*`는 최종 결과로 사용하지 않는다. 소유자와 실행 종료를 확인하기 전에는 정리하지 않는다.
+
+Run from the upstream checkout with a local destination outside both repositories and the approval store. Publication requires an atomic rename that cannot overwrite an existing path. Leave abandoned staging folders alone until their owner and termination are confirmed.
+
 <!-- /artifact-upgrade -->
 
 ### CLI 로 (플러그인 없이, CI 등)
