@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from autodocs.foundation import ManifestInvalid
+from tests.contract.release_versions import next_patch, set_engine, set_plugin
 from tools import release_candidate as rc, release_files
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,21 +30,53 @@ def commit(root):
 
 
 def initial_supply(root):
-    originals = {}
-    for name in ("pyproject.toml", "uv.lock", ".claude-plugin/plugin.json"):
-        path = root / name
-        originals[path] = path.read_bytes()
-        path.write_bytes(originals[path].replace(b'0.2.0', b'0.1.0', 1))
+    av = rc.artifact_versions
     # A real unmarked 0.1.0 supply predates the inventory module.
     selector = root / "tools/release_files.py"
-    originals[selector] = selector.read_bytes()
-    selector.unlink()
-    previous = commit(root)
-    receipt = rc.artifact_versions.historical(root, previous)
-    (root / rc.artifact_versions.BASELINE).write_text(json.dumps(receipt))
-    for path, data in originals.items():
-        path.write_bytes(data)
+    paths = (root / "pyproject.toml", root / "uv.lock", root / av.PLUGIN, selector)
+    originals = {path: path.read_bytes() for path in paths}
+    try:
+        set_engine(root, "0.1.0")
+        set_plugin(root, "0.1.0")
+        selector.unlink()
+        previous = commit(root)
+        receipt = av.historical(root, previous)
+        assert receipt["engine"]["version"] == receipt["plugin"]["version"] == "0.1.0"
+        (root / av.BASELINE).write_text(json.dumps(receipt))
+    finally:
+        for path, data in originals.items():
+            path.write_bytes(data)
     return previous
+
+
+def test_independent_versions_and_legacy_round_trip(release_root):
+    root = release_root
+    av = rc.artifact_versions
+    # The same version may also appear in unrelated dependencies and text.
+    engine = av.engine_version(root)
+    with (root / "uv.lock").open("a", encoding="utf-8") as lock:
+        lock.write(f'\n[[package]]\nname = "fixture"\nversion = "{engine}"\n')
+    plugin = json.loads((root / av.PLUGIN).read_bytes())
+    plugin["description"] = av.plugin_version(root)
+    (root / av.PLUGIN).write_text(json.dumps(plugin), encoding="utf-8")
+    set_engine(root, next_patch(engine))
+    assert av.plugin_version(root) == plugin["version"]
+    set_plugin(root, next_patch(next_patch(plugin["version"])))
+    assert av.engine_version(root) == next_patch(engine)
+    assert av._toml(root / "uv.lock")["package"][-1]["version"] == engine
+    assert json.loads((root / av.PLUGIN).read_bytes())["description"] == plugin["description"]
+    paths = [root / name for name in ("pyproject.toml", "uv.lock", av.PLUGIN, "tools/release_files.py")]
+    original = [p.read_bytes() for p in paths]
+    initial_supply(root)
+    assert [p.read_bytes() for p in paths] == original
+
+
+def test_patch_is_numeric_and_fixture_writes_must_change(release_root):
+    assert next_patch("1.4.9") == "1.4.10"
+    with pytest.raises(AssertionError, match="engine fixture"):
+        set_engine(release_root, rc.artifact_versions.engine_version(release_root))
+    with pytest.raises(AssertionError, match="plugin fixture"):
+        set_plugin(release_root, rc.artifact_versions.plugin_version(release_root))
 
 
 def test_pinned_build_isolated_and_rechecked(release_root, tmp_path):

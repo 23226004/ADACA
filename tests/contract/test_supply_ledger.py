@@ -8,6 +8,7 @@ from threading import Barrier
 import pytest
 
 from autodocs.foundation import ManifestInvalid
+from tests.contract.release_versions import next_patch, set_plugin
 from tools import artifact_versions as av, release_candidate as rc
 
 
@@ -164,8 +165,9 @@ def test_plugin_record_split_and_backup_validation(delivery, tmp_path):
     old = heads["plugin"]["commit"]
     prior = av.historical(repo, record["commit"], old, approvals=db)
     (repo / av.BASELINE).write_text(json.dumps(prior))
-    plugin = repo / av.PLUGIN
-    plugin.write_text(plugin.read_text().replace("0.2.0", "0.2.1"))
+    version = next_patch(record["plugin"])
+    set_plugin(repo, version)
+    assert av.engine_version(repo) == record["engine"]
     sha = commit(repo)
     file = tmp_path / "plugin-release.json"
     ops.plugin_record(db, repo, sha, file)
@@ -175,6 +177,7 @@ def test_plugin_record_split_and_backup_validation(delivery, tmp_path):
     with pytest.raises(ManifestInvalid):
         ops.approve(db, repo, "engine", key, file, digest)
     row = ops.approve(db, repo, "plugin", heads["plugin"]["approval_id"], file, digest)
+    assert row["version"] == version
     ops.begin(db, repo, row["approval_id"], "plugin1")
     ops.confirm(db, repo, row["approval_id"], "plugin1", market_commit=sha)
     actual = av.historical(repo, record["commit"], sha, approvals=db)

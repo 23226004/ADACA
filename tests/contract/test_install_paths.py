@@ -1,16 +1,57 @@
 """ADR-005 S4-04. Every installation must satisfy an independent candidate contract."""
 import csv
 import hashlib
+import json
 import os
 import shutil
 
 import pytest
 
 from autodocs.foundation import ManifestInvalid
+from tests.contract.release_versions import next_patch, set_plugin
 from tools import artifact_versions as av, release_files as rf
 
 OLD = "src/autodocs/customization/__init__.py"
 NEW = "src/autodocs/customization.py"
+
+
+@pytest.mark.parametrize("scope", ["user", "project"])
+def test_same_version_leaves_previous_launcher(release_root, tmp_path, scope):
+    """A refreshed marketplace and a matching plugin version can hide a stale cache."""
+    from tools import check_upgrade, install_paths as ip
+
+    candidate = release_root
+    installed = shutil.copytree(candidate, tmp_path / "installed")
+    launcher = installed / "bin/py.sh"
+    launcher.write_bytes(b'#!/bin/sh\nexec python "$@"\n')
+    old_files = rf.inventory(installed)
+    history = av.projection(installed, old_files, "plugin")
+    previous = av.snapshot(installed, "a" * 40, old_files)
+    (candidate / av.BASELINE).write_text(json.dumps(previous))
+    assert av.plugin_version(installed) == av.plugin_version(candidate)
+    with pytest.raises(ManifestInvalid, match=r"plugin: .*bin/py\.sh"):
+        av.verify(candidate, history={"plugin": history}, channel="plugin")
+
+    before, plan = ip.plugin_plan(installed, candidate, history, rf.inventory(candidate))
+    target = f"plugin/{scope}"
+    failures = []
+    assert check_upgrade.check_paths(installed, before, target, "previous", failures)
+    for stage in ("upgrade", "retry"):
+        assert not check_upgrade.check_paths(installed, plan, target, stage, failures)
+    fresh = shutil.copytree(candidate, tmp_path / "fresh")
+    assert check_upgrade.check_paths(fresh, plan, target, "fresh", failures)
+    assert failures == [f"{target}/{s} 내용 불일치: bin/py.sh" for s in ("upgrade", "retry")]
+
+    # Changing only the reported version cannot repair the installed bytes.
+    version = next_patch(av.plugin_version(candidate))
+    set_plugin(candidate, version)
+    set_plugin(installed, version)
+    av.verify(candidate, history={"plugin": history}, channel="plugin")
+    _, patched = ip.plugin_plan(installed, candidate, history, rf.inventory(candidate))
+    assert ip.inspect(installed, patched, target, "upgrade") == [failures[0]]
+    shutil.copy2(candidate / "bin/py.sh", launcher)
+    assert not ip.inspect(installed, patched, target, "upgrade")
+    assert not ip.inspect(installed, patched, target, "retry")
 
 
 def plugin_plan(root, case):
