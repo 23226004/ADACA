@@ -1,0 +1,193 @@
+# -----------------------------------------------------------------------------
+# 2. 문서 (Documentation Standard)
+# -----------------------------------------------------------------------------
+root: docs
+language: ko                        # 본문 언어. 식별자(REQ-, ADR-, 헤딩 키워드)는 영문 유지 [D-06]
+pointer_template: templates/POINTER.md   # CLAUDE.md / AGENTS.md / GEMINI.md 의 원본
+section_heading_depth: 3            # C06 이 섹션으로 인정하는 최대 헤딩 깊이 (###)
+id_format:
+  requirement: "REQ-{n:03d}"
+  proposal:    "PROP-{n:03d}"
+  adr:         "ADR-{n:03d}"
+
+# requirement 값
+#   required     : 모든 프로젝트 필수. init 이 생성, audit 이 누락 시 FAIL.
+#   conditional  : project_profile 조건 충족 시 필수. (when: 필드)
+#   optional     : 필요할 때만 생성. audit 은 존재 여부를 검사하지 않고, 존재하면 형식만 검사.
+types:
+
+  readme:
+    title: 프로젝트 개요
+    category: project
+    requirement: required
+    path: README.md
+    format: markdown
+    template: templates/README.md
+    sections: [프로젝트 목적, 주요 기능, 기술 스택, 실행 방법, 문서 안내]
+    update_triggers:
+      - 프로젝트 목적 변경
+      - 주요 기능 추가·삭제
+      - 실행 방법 변경
+      - 핵심 기술 스택 변경
+      - 문서 진입 경로 변경
+    not_triggers:
+      - 단순 내부 구현 변경
+
+  project_context:                  # 제안서 5축의 "Project Context". 문서 표준 9종 외 신설 (D-04 확정)
+    title: 프로젝트 컨텍스트
+    purpose: AI와 신규 참여자가 가장 먼저 읽는 문서
+    category: project
+    requirement: required
+    path: docs/context/project-context.md
+    format: markdown
+    template: templates/project-context.md
+    sections: [프로젝트 요약, 현재 상태, 기술 스택, 아키텍처 요약, 공통 규칙, 용어집, 현재 작업 현황]
+    update_triggers:
+      - Release 완료
+      - 현재 작업 현황 변경
+      - 용어 추가·변경
+      - 공통 규칙 변경
+    note: >
+      AI 도구가 작업 시작 시 가장 먼저 읽는 문서. CLAUDE.md / AGENTS.md / GEMINI.md 는
+      이 문서를 가리키는 얇은 포인터로만 사용한다. (규칙 본문을 어댑터 파일에 중복 기술하지 않는다)
+
+  requirements:
+    title: 요구사항 명세서
+    purpose: 구현 범위와 완료 조건
+    category: project
+    requirement: required
+    path: docs/requirements/requirements.md
+    format: markdown
+    template: templates/requirements.md
+    item_format: "## {id} {title}"      # REQ-001 형태, 각 항목은 목적 + 번호 매긴 요구사항
+    update_triggers:
+      - 새로운 요구사항 추가
+      - 기존 요구사항 변경
+      - 요구사항 삭제
+      - 사용자 요구 또는 업무 규칙 변경
+
+  architecture:
+    title: 아키텍처 설계서
+    purpose: 구조·계층·데이터 흐름
+    category: project
+    requirement: required
+    path: docs/architecture/architecture.md
+    format: markdown+mermaid
+    template: templates/architecture.md
+    must_contain: [mermaid:flowchart]      # 최소 하나의 flowchart 블록
+    sections: [시스템 구성도, 컴포넌트 책임, 데이터 흐름, 설계 원칙, 계층 매핑]
+    update_triggers:
+      - Layer 추가·삭제
+      - Module 책임 변경
+      - 외부 시스템 연동 구조 변경
+      - 주요 데이터 흐름 변경
+      - 공통 모듈 구조 변경
+    not_triggers:
+      - 단순 클래스 추가
+      - 작은 기능 구현
+
+  api:
+    title: API 명세서
+    purpose: 인터페이스 계약
+    context_note: "API 계약은 {link}에서 관리한다. Markdown에 중복 작성하지 않는다."
+    category: project
+    requirement: conditional
+    when: project_profile.has_api == true
+    path: docs/api/openapi.yaml
+    format: openapi
+    openapi_version: "3.1.0"
+    must_have: [info, paths]        # C08 최소 구조
+    template: templates/openapi.yaml
+    rule: Markdown 에 Request/Response 를 중복 작성하지 않는다. OpenAPI 가 API 계약의 SSOT.
+    update_triggers:
+      - Endpoint 추가·삭제
+      - Request/Response Schema 변경
+      - 인증 방식 변경
+      - 오류 Response 변경
+      - API 구현과 OpenAPI 간 불일치 발생
+
+  database:
+    title: 데이터베이스 설계서
+    purpose: ERD·테이블
+    context_note: "데이터 구조는 {link}에 기록한다."
+    category: project
+    requirement: conditional
+    when: project_profile.has_database == true
+    path: docs/database/database.md
+    format: markdown+mermaid
+    template: templates/database.md
+    must_contain: [mermaid:erDiagram]
+    sections: [ERD, 테이블 설명, 제약조건, 인덱스]
+    update_triggers:
+      - Table 추가·삭제
+      - Column 추가·삭제·타입 변경
+      - Relation 변경
+      - Primary/Foreign Key 변경
+      - 주요 Index 또는 Constraint 변경
+
+  proposal:
+    title: 기능·변경 제안서
+    purpose: 변경 배경과 제안
+    category: task
+    requirement: optional
+    path: docs/proposals/{id}.md
+    format: markdown
+    template: templates/proposal.md
+    sections: [제안 배경, 제안 내용, 기대 효과, 예상 영향 범위, 참고 자료]
+    create_when:                        # AI 가 "필요한가?" 판단 시 참고하는 기준
+      - 다른 사람이 담당하는 기능 변경
+      - UI/UX 변경
+      - 기존 업무 프로세스 변경
+      - 여러 Module 에 영향을 주는 기능
+      - 구현 전에 의견 수렴이 필요한 아이디어
+    lifecycle: 작업 완료 후 기록으로 보관 (삭제하지 않음)
+
+  adr:
+    title: 아키텍처 의사결정 기록
+    purpose: 의사결정과 대안
+    context_note: "중요한 기술 결정은 이유와 대안을 포함해 {link}에 남긴다."
+    category: decision
+    requirement: optional
+    path: docs/adr/{id}.md
+    format: markdown
+    template: templates/adr.md
+    sections: [Status, Context, Decision, Reason, Alternatives, Consequences]
+    status_values: [Proposed, Accepted, Deprecated, Superseded]
+    create_when:
+      - 새로운 Framework 도입
+      - Database 변경
+      - 인증 방식 변경
+      - 프로젝트 구조 변경
+      - 핵심 통신 방식 변경
+      - 공통 Module 설계 변경
+    do_not_create_when:
+      - 변수명 변경
+      - 단순 UI 수정
+      - 작은 버그 수정
+      - 기존 구조 내 기능 추가
+    lifecycle: 영구 보관
+
+  release_note:
+    title: 배포 노트
+    purpose: 배포별 안내
+    category: release
+    requirement: optional               # Release 를 하는 프로젝트만 [D-08]
+    path: docs/releases/v{version}.md
+    format: markdown
+    template: templates/release-note.md
+    sections: [Added, Changed, Fixed]
+    generated_from: [commits, pull_requests, issues]
+
+  changelog:
+    title: 변경 이력
+    purpose: 버전별 변경
+    category: release
+    requirement: required
+    path: CHANGELOG.md
+    format: markdown                    # Keep a Changelog 형식
+    template: templates/CHANGELOG.md
+    entry_format: "## [{version}] - {date}"
+    sections: [Added, Changed, Fixed]
+    update_triggers:
+      - PR Merge
+      - Release

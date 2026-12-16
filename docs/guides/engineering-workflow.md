@@ -16,6 +16,8 @@ ADACA는 **Align, Design, Act, Check, Analyze**를 뜻한다. 공통 순서는 *
 | <a id="workflow.check"></a>**C** · Check | [CHECK](applying-engineering-principles.md#check) | 실제 결과가 PLAN의 수용 기준과 DESIGN의 보장을 충족하나? | 기준별 검증 결과와 재현 근거, 미확인 사항, 발견 사항의 심각도 |
 | <a id="workflow.analysis"></a>**A** · Analyze | [ANALYSIS](applying-engineering-principles.md#analysis) | 결과가 나온 이유는 무엇이며 완료, 재작업, 후속 개선 중 무엇을 선택할까? | 완료 또는 재검토 결정, 원인과 영향, 다음에 재사용할 기준 |
 
+새 구조가 필요한 작업에서는 [과설계 점검](applying-engineering-principles.md#review.overengineering)을 적용한다. 작은 수정은 기존 작업 요약에 판단 근거 한 줄이면 충분하다. 파일 수와 계층 수만으로 과설계를 단정하지 않는다.
+
 ```mermaid
 flowchart LR
     P[PLAN] --> D[DESIGN]
