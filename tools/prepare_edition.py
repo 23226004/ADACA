@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import signal
+import stat
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -22,6 +23,90 @@ CORE_SKILL = "adaca-core-workflow"
 COMMON = ("src/autodocs", "standard/templates", "bin", "commands", "hooks", "skills")
 INSTALL = ("README.md", "install.sh", "install.ps1", ".claude-plugin/marketplace.json", ".claude-plugin/plugin.json")
 IGNORE = shutil.ignore_patterns("*.pyc", "__pycache__", ".DS_Store", ".pytest_cache", "release-baseline.json")
+REPOSITORY_TOOLS = (
+    "tools/atomic_output.py", "tools/build_standard_index.py", "tools/check_upgrade.py",
+    "tools/install_paths.py", "tools/manage_supply.py", "tools/prepare_edition.py", "tools/release_candidate.py",
+)
+REVIEW_HELPERS = ("tools/edition_inputs.py", "tools/edition_versions.py")
+
+
+def _in_tools(name: str) -> bool:
+    return name.partition("/")[0].rstrip(" .").casefold() == "tools"
+
+
+def _check_tool_names(names, where: str) -> None:
+    """Reject aliases and duplicates before turning paths into keys."""
+    seen = set()
+    for name in names:
+        try:
+            key = release_files.canonical(name).casefold()
+        except ManifestInvalid as exc:
+            raise ManifestInvalid(f"AC-06 [{where}] {exc}") from exc
+        require(name.startswith("tools/") and key not in seen, f"AC-06 [{where}] ambiguous {name}")
+        seen.add(key)
+
+
+def _export(repo: Path, sha: str, root: Path, where: str) -> None:
+    # A case-insensitive or normalizing filesystem can hide the original Git spelling.
+    raw = artifacts._git(repo, "ls-tree", "-rz", "--name-only", sha)
+    names = (path.decode() for path in raw.split(b"\0") if path)
+    _check_tool_names((n for n in names if _in_tools(n)), where)
+    try:
+        require(artifacts.export_commit(repo, sha, root) == sha, "Git 커밋 불일치")
+    except ManifestInvalid as exc:
+        raise ManifestInvalid(f"AC-06 [{where}] {exc}") from exc
+
+
+def _tool_paths(root: Path, where: str) -> set[str]:
+    """Observe all tool files in a private tree, including hidden files and tracked caches."""
+    paths = []
+    pending = [p for p in root.iterdir() if _in_tools(p.name)]
+    while pending:
+        path = pending.pop()
+        name = path.relative_to(root).as_posix()
+        info = path.lstat()
+        require(name == "tools" or name.startswith("tools/"), f"AC-06 [{where}] ambiguous {name}")
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ManifestInvalid(f"AC-06 [{where}] link {name}")
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+        else:
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, f"AC-06 [{where}] type {name}")
+            paths.append(name)
+    _check_tool_names(sorted(paths), where)
+    return set(paths) - {artifacts.BASELINE}
+
+
+def _tool_roles(source_paths: set[str]) -> dict[str, str]:
+    """Only the pinned source can opt into the two review helpers, as a pair."""
+    engine = [name for name in release_files.BUILD if name.startswith("tools/")]
+    _check_tool_names([artifacts.BASELINE, *engine, *REPOSITORY_TOOLS, *REVIEW_HELPERS], "policy")
+    roles = dict.fromkeys(engine, "engine")
+    roles.update(dict.fromkeys(REPOSITORY_TOOLS, "tool"))
+    helpers = set(REVIEW_HELPERS)
+    if source_paths & helpers:
+        missing = helpers - source_paths
+        if missing:
+            raise ManifestInvalid(f"AC-06 [source] incomplete pair, missing {min(missing)}")
+        roles.update(dict.fromkeys(REVIEW_HELPERS, "tool"))
+    return roles
+
+
+def _check_tool_set(actual: set[str], roles: dict[str, str], where: str) -> None:
+    differences = sorted(actual ^ roles.keys())
+    if differences:
+        errors = [f"{'extra' if name in actual else 'missing'} {name}" for name in differences]
+        raise ManifestInvalid(f"AC-06 [{where}] " + ", ".join(errors))
+
+
+def _select_tools(source: Path, base: Path) -> dict[str, str]:
+    paths = _tool_paths(source, "source")
+    roles = _tool_roles(paths)
+    _check_tool_set(paths, roles, "source")
+    dropped = _tool_paths(base, "base") - roles.keys()
+    if dropped:
+        raise ManifestInvalid("AC-06 [base] would-drop " + ", ".join(sorted(dropped)))
+    return roles
 
 
 def _tool(root, name):
@@ -30,17 +115,16 @@ def _tool(root, name):
                 sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
-def hashes(root: Path) -> dict:
+def hashes(root: Path, *, tool_roles: dict[str, str], where: str) -> dict:
     inventory = release_files.inventory(root)
     common = {name: row for name, row in inventory.items()
               if name.startswith(tuple(folder + "/" for folder in COMMON))
               or (name in release_files.BUILD and name not in ("README.md", ".standard/project.yaml"))}
-    for name in ("tools/release_candidate.py", "tools/check_upgrade.py", "tools/manage_supply.py",
-                 "tools/install_paths.py", "tools/prepare_edition.py", "tools/atomic_output.py"):
-        common[name] = _tool(root, name)
-    # Older comparison commits predate the two review helpers.
-    for name in ("tools/edition_inputs.py", "tools/edition_versions.py"):
-        if (root / name).exists():
+    for name, role in tool_roles.items():
+        if role == "engine":
+            require(name in common and common[name]["role"] == role, f"AC-06 [{where}] role {name}")
+        else:
+            require(name not in inventory, f"AC-06 [{where}] role {name}")
             common[name] = _tool(root, name)
     return common
 
@@ -82,12 +166,17 @@ def expected(source: Path, edition: str, repo: str, *, destination: Path | None 
 
 
 def compare(source: Path, target: Path, review: edition_inputs.EditionInputs | None = None, *,
-            base: Path | None = None) -> None:
+            base: Path | None = None, final: bool = True) -> None:
     model = standard.load_manifest(target / "standard")
     edition = model["standard"]["edition"]
     for owner, version in versions.read_index(model, optional=True):
         require(owner == edition, f"{edition}의 색인에 다른 배포판이 있습니다: {owner} {version}")
     require(review is not None, "AC-06: 검토 입력 필요")
+    require(base is not None, "AC-06: 대상 기준 필요")
+    where = "candidate" if final else "stage"
+    # Derive expectations again, independently of what _assemble chose to copy.
+    roles = _select_tools(source, base)
+    _check_tool_set(_tool_paths(target, where), roles, where)
     repo = model["adapters"]["claude"]["repository"]
     require(edition == review.target.edition and
             repo == review.target.repository.removeprefix("https://github.com/"),
@@ -98,17 +187,29 @@ def compare(source: Path, target: Path, review: edition_inputs.EditionInputs | N
         path = release_files.regular(target, rel)
         require(path.read_bytes() == content.encode("utf-8") and not path.stat().st_mode & 0o111,
                 f"허용되지 않은 내용 또는 모드 변경: {rel}")
-    left, right = hashes(source), hashes(target)
+    left = hashes(source, tool_roles=roles, where="source")
+    right = hashes(target, tool_roles=roles, where=where)
     for name in edition_versions.ENGINE_FILES:
         original = (source / name).read_bytes()
         actual = (target / name).read_bytes()
         expected_bytes = edition_versions.verify_version(name, original, actual, review.goals.engine)
         # Only the comparison copy changes. Inventory and v2 consume real bytes.
         left[name] = dict(left[name], sha256=hashlib.sha256(expected_bytes).hexdigest())
-    differences = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
-    if differences:
-        name = differences[0]
-        raise ManifestInvalid(f"공통 파일 불일치 {name}: 기대 {left.get(name)}, 실제 {right.get(name)}")
+    _compare_rows(left, right, where)
+
+
+def _compare_rows(left: dict, right: dict, where: str) -> None:
+    errors = []
+    for name in sorted(left.keys() | right.keys()):
+        if name not in left or name not in right:
+            errors.append(f"{'extra' if name in right else 'missing'} {name}")
+            continue
+        for field, reason in (("role", "role"), ("mode", "mode"), ("sha256", "bytes")):
+            before, after = left[name][field], right[name][field]
+            if before != after:
+                errors.append(f"{reason} {name} {before} → {after}")
+    if errors:
+        raise ManifestInvalid(f"AC-06 [{where}] " + ", ".join(errors))
 
 
 def edition_readme(text: str, edition: str, version: str) -> str:
@@ -217,14 +318,18 @@ def _preserved(source, base, root, *, final):
 
 def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str],
               prior: dict, review: edition_inputs.EditionInputs) -> None:
+    roles = _select_tools(source, downstream)
     # Only propagate approved common runtime files. Guides, adapters and
     # historical bundles are resolved again for the destination edition.
     for rel, path in release_files.source_files(source).items():
         if rel.startswith(tuple(name + "/" for name in COMMON)):
             (out / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, out / rel)
-    for name in ("tools", "tests"):
-        shutil.copytree(source / name, out / name, ignore=IGNORE)
+    for name in sorted(roles):
+        path = release_files.regular(source, name)
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, out / name)
+    shutil.copytree(source / "tests", out / "tests", ignore=IGNORE)
     for name in ("pyproject.toml", "hatch_build.py", "uv.lock", ".gitattributes", ".gitignore"):
         shutil.copy2(source / name, out / name)
     for name, path in _owned(downstream, final=False).items():
@@ -268,7 +373,7 @@ def _check_target(base, candidate, review):
 
 def _validate(source, base, root, review, prior, rows, *, final):
     _preserved(source, base, root, final=final)
-    compare(source, root, review, base=base)
+    compare(source, root, review, base=base, final=final)
     _check_target(base, root, review)
     require(artifacts.receipt(root) == prior, "review: 직전 공급 기록 불일치")
     files = release_files.inventory(root)
@@ -299,7 +404,7 @@ def prepare(source_repo: Path, target_repo: Path, approvals: Path, raw: bytes, *
         source, base = Path(folder) / "source", Path(folder) / "base"
         for repo, sha, root, pin in ((source_repo, review.source.commit, source, review.source),
                                      (target_repo, review.target.base_sha, base, review.target)):
-            require(artifacts.export_commit(repo, sha, root) == sha, "review: Git 커밋 불일치")
+            _export(repo, sha, root, root.name)
             require(artifacts._identity(root) == dict(edition=pin.edition, repository=pin.repository),
                     "review: 마켓과 저장소 불일치")
         verify(source)
@@ -315,7 +420,7 @@ def prepare(source_repo: Path, target_repo: Path, approvals: Path, raw: bytes, *
 
         if candidate is not None:
             final = Path(folder) / "final"
-            require(artifacts.export_commit(target_repo, candidate, final) == candidate, "review: 후보 SHA 오류")
+            _export(target_repo, candidate, final, "candidate")
             _validate(source, base, final, review, prior, rows, final=True)
             recheck()
             tree = artifacts._git(target_repo, "rev-parse", candidate + "^{tree}").decode().strip()

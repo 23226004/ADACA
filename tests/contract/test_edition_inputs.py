@@ -374,6 +374,9 @@ def retained(repos, tmp_path):
 
 
 def test_retains_only_own_archive_and_documents(retained, tmp_path):
+    from autodocs.platform import yaml_io
+    from tools import build_standard_index
+
     target = retained[1]
     out = tmp_path / "out"
     assert pe.prepare(*retained, out=out).startswith("created")
@@ -386,6 +389,9 @@ def test_retains_only_own_archive_and_documents(retained, tmp_path):
     assert not (out / "standard/versions/0.2.0").exists()
     resolved = versions.resolve(standard.read_entry(out / "standard"), ("fixture", "0.1.7"), None)
     assert versions.fingerprint(resolved[0]).version == "0.1.7"
+    rebuilt = build_standard_index.build(out / "standard", ["versions/0.1.7"])
+    assert len(rebuilt["versions"]) == 1
+    assert rebuilt == yaml_io.load(target / "standard" / versions.INDEX)
     assert pe.prepare(*retained, candidate=git(target, "rev-parse", "HEAD")).startswith("AC-06")
 
 
