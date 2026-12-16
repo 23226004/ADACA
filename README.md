@@ -193,7 +193,11 @@ The commands above cover the initial transition from unmarked 0.1.0. For each v2
 
 보존한 최초 엔진 원본만 검증할 때는 아래 명령을 사용한다. `PUBLISHED`는 최초 커밋 전체 SHA, `ORIGINAL`은 네 파일을 보존한 폴더다. `APPROVED_SHA256`은 외부에서 승인한 최초 `release.json`의 해시다. 후보가 제공한 값으로 승인하지 않는다.
 
-For a read-only check without rebuilding, use the original full commit, the directory containing all four files and the independently approved hash of the original `release.json`. The operator verifies approval freshness and access controls. [ADR-005 제안](docs/adr/ADR-005.md) · [Proposal](docs/adr/ADR-005.en.md)
+For a read-only check without rebuilding, use the original full commit, the directory containing all four files and the independently approved hash of the original `release.json`. The operator verifies approval freshness and access controls. [ADR-005](docs/adr/ADR-005.md) · [English](docs/adr/ADR-005.en.md)
+
+`main`을 갱신하면 Claude Code 마켓에 반영된다. [승격 조건](docs/adr/ADR-005.md#5-최종-통합과-안정-채널-승격)에 따라 최종 커밋을 먼저 검증하고 채널별 승인을 확인한다. 중간 PR의 개별 병합은 피한다.
+
+Updating `main` exposes the plugin to Claude Code. Follow the [promotion conditions](docs/adr/ADR-005.en.md#5-final-integration-and-stable-promotion) to verify the final commit and check channel approvals before a single update.
 
 ```sh
 python -m tools.release_candidate --verify-original --commit "$PUBLISHED" \
