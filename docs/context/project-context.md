@@ -10,12 +10,12 @@
 
 ## 현재 상태
 
-- 단계: 개발. 엔진과 Claude Code 플러그인 0.2.0은 배포 후보이며 기본 브랜치 승격 전이다. 과거 0.1.0 실세션 기록과 이번 격리 설치 검증을 구분한다.
+- 단계: 개발. 엔진과 Claude Code 플러그인 0.3.0은 배포 후보이며 기본 브랜치 승격 전이다. 과거 0.1.0 실세션 기록과 이번 격리 설치 검증을 구분한다.
 - [ADR-002](../adr/ADR-002.md)에 따라 엔진은 `pyproject.toml`의 `project.version`, 플러그인은 `.claude-plugin/plugin.json`의 `version`에서 관리한다. 설치 변경은 각 저장소의 직전 배포 기록과 비교한다.
 - [ADR-003](../adr/ADR-003.md)에 따라 배포 경로는 [파일 선택 규칙](../../tools/release_files.py)에서 관리한다. 게시 전에는 [고정 커밋 빌드와 재검증](../../README.md)을 모두 통과해야 한다. 작업 폴더를 기준으로 한 검사는 개발용이다.
 - [ADR-004](../adr/ADR-004.md)에 따라 동일한 입력 목록에서 엔진과 플러그인의 v2 지문을 계산한다. 승인된 직전 공급 커밋을 채널별 외부 이력에서 확인한다. 기존 발행 파일은 교체하지 않는다.
 - [ADR-005](../adr/ADR-005.md)를 채택했다. CHECK 6차에서 S4-01~05를 검증하고 P1 S4를 해소했다. 후보 검사는 [채널별 외부 승인 이력](../../README.md#supply-history)을 읽기 전용으로 사용한다. 실제 공급이 확인된 단위만 다음 기준으로 올린다. [설치 검사](../../tools/install_paths.py)는 갱신·재시도·신규 설치를 각각 후보와 대조한다. [파생판 생성](../../tools/prepare_edition.py)은 검증이 끝난 결과만 원자적으로 공개하며 기존 결과를 보존한다. 저장소별 통합 PR에서 최종 커밋을 검증한다. 승인 원장 복원과 별도 승격 승인을 확인하기 전에는 공급 경로인 `main`을 변경하지 않는다.
-- 표준 버전: 0.2.0 (형식 2). 자체 마커는 기본판의 배포판·버전·지문에 고정한다. 기존 프로젝트는 [ADR-001](../adr/ADR-001.md)과 [D-07 복구 절차](../../standard/DECISIONS.md#복구와-수동-전환)에 따라 수동 전환한다.
+- 표준 버전: 0.3.0 (형식 2). 자체 마커는 기본판의 배포판·버전·지문에 고정한다. 기존 프로젝트는 [ADR-001](../adr/ADR-001.md)과 [D-07 복구 절차](../../standard/DECISIONS.md#복구와-수동-전환)에 따라 수동 전환한다.
 
 ## 기술 스택
 
@@ -44,7 +44,7 @@
 
 로컬 개발 가상환경이 있으면 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`로 검사한다. 설치된 `autodocs` 명령도 사용할 수 있다.
 
-`autodocs workflow --tool codex --lang ko --context retry --json`으로 단계·원칙·근거를 조회한다. 일반 작업에서는 `--context retry`를 생략한다. [단계별 가이드](../guides/applying-engineering-principles.md)와 [지도](../guides/software-engineering-principles-map.md)의 항목 ID는 한·영 양쪽에 유지한다.
+`autodocs workflow --tool codex --lang ko --context retry --json`으로 단계·원칙·근거를 조회한다. 일반 작업에서는 `--context retry`를 생략한다. 새 계층·의존성·절차의 도입을 검토할 때는 `--context overengineering`으로 단순한 대안과 비교하고 판단 근거를 기록한다. [단계별 가이드](../guides/applying-engineering-principles.md)와 [지도](../guides/software-engineering-principles-map.md)의 항목 ID는 한·영 양쪽에 유지한다.
 
 배포 전에는 `python -m tools.verify_release .`으로 기본판과 보관본의 템플릿, 버전 색인, 가이드와 설치 자료를 검증한다. 휠과 소스 배포본도 빌드 시작 시 [같은 검사](../architecture/architecture.md#빌드-전-표준-검증)를 실행한다.
 
@@ -85,4 +85,4 @@
 | 표준 결정 D-02, D-06, D-08~D-10 | 일부 열림 | D-10의 완료·재검토 기준을 구현했다. 조직별 승인 기준은 열려 있다. |
 
 ---
-표준: AI Harness Engineering Standard v0.2.0
+표준: AI Harness Engineering Standard v0.3.0

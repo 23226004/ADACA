@@ -27,6 +27,7 @@ sh "$ADACA_ROOT/bin/py.sh" "$ADACA_ROOT/bin/autodocs" --root "$PWD" workflow --t
 ```
 
 Use `--lang en` for English. Omit `--context retry` for general work and choose applicable conditions. Resolve the returned references under `guide_root`, including the principle map. Use the selected version throughout. Missing guidance or CLI checks alone leave the business outcome unverified. Record the stage, item ID, judgment, evidence and next action in the target project. Apply `workflow.completion` only after verifying acceptance evidence and resolving P0 and P1 issues.
+For a proposed abstraction, dependency or process, or on an explicit overengineering request, use `--context overengineering` when the selected standard provides it. Compare the simplest option against the same acceptance criteria, including required safeguards. Record keep, simplify or defer with evidence and a trigger to reconsider. Use the existing summary for small changes. Keep earlier project pins on their own guidance.
 <!-- /workflow-lookup -->
 
 Resolve this `SKILL.md` to its real filesystem path before following the relative links. A user-level skill folder can be a symlink. Its target is in the ADACA checkout under `adapters/codex/adaca-workflow/`. The ADACA checkout supplies the guidance. The current project supplies the work, its constraints, and its verification commands.

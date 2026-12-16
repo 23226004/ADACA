@@ -18,6 +18,32 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
 @pytest.mark.parametrize("lang", ["ko", "en"])
+def test_overengineering_uses_the_general_review_rows(tool, lang, tmp_path):
+    cmd = [sys.executable, str(ROOT / "bin/autodocs"), "--standard", str(ROOT / "standard"),
+           "--root", str(tmp_path), "workflow", "--tool", tool, "--lang", lang, "--json"]
+    view = json.loads(subprocess.check_output([*cmd, "--context", "overengineering"], cwd=tmp_path))
+    general = json.loads(subprocess.check_output(cmd, cwd=tmp_path))
+    assert view["assessment"] == "unverified" and view["next"] == "CHECK"
+    assert view["evidence"] == ["current_requirement", "simpler_alternative", "verification_result", "decision"]
+    assert ("보안" if lang == "ko" else "security") in view["condition"]
+    assert [s["stage"] for s in view["stages"]] == list(guides.STAGES)
+    for stage, ordinary in zip(view["stages"], general["stages"], strict=True):
+        suffix = stage["stage"].lower()
+        key = "review.overengineering." + suffix
+        row, = [r for r in ordinary["conditions"] if r["id"] == f"review.{suffix}.overengineering"]
+        assert stage["reviews"][-1] == key
+        assert row["branches"] == stage["branches"] == ["map.simplicity"]
+        assert row["principles"] == stage["principles"] == ["principle.simplicity"]
+        assert "?" in row["review"] and stage["handoff"] in row["review"]
+        assert stage["references"][key].endswith(".md#" + key)
+    decision = view["stages"][-1]["handoff"]
+    assert all(word in decision for word in (("유지", "단순화", "보류") if lang == "ko"
+                                             else ("keep", "simplify", "defer")))
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("tool", ["codex", "claude"])
+@pytest.mark.parametrize("lang", ["ko", "en"])
 def test_retry_from_target_project(tool, lang, tmp_path):
     env = os.environ.copy()
     env.pop("AUTODOCS_STANDARD_DIR", None)

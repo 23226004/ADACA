@@ -16,6 +16,8 @@ ADACA stands for **Align, Design, Act, Check, Analyze**. The common sequence is 
 | <a id="workflow.check"></a>**C** · Check | [CHECK](applying-engineering-principles.en.md#check) | Does the actual result meet PLAN's acceptance criteria and DESIGN's guarantees? | Results and reproducible evidence for each criterion, unverified items, and finding severity |
 | <a id="workflow.analysis"></a>**A** · Analyze | [ANALYSIS](applying-engineering-principles.en.md#analysis) | Why did we get this result, and should we close the work, revise it, or follow up? | Decision to close or revisit, causes and impact, and criteria to reuse |
 
+When a change calls for new structure, use the [overengineering review](applying-engineering-principles.en.md#review.overengineering). One line of reasoning in the existing summary is enough for a small change. File and layer counts alone cannot establish overengineering.
+
 ```mermaid
 flowchart LR
     P[PLAN] --> D[DESIGN]

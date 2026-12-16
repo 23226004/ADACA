@@ -192,4 +192,4 @@ CLI와 훅은 같은 [프로젝트 로더](../../src/autodocs/features/project.p
 - L3: `src/autodocs/customization/` (현재 비어 있음)
 
 ---
-표준: AI Harness Engineering Standard v0.2.0
+표준: AI Harness Engineering Standard v0.3.0

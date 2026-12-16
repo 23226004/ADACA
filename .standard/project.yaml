@@ -1,9 +1,9 @@
 name: autodocs
 kind: cli
 language: python
-standard_version: 0.2.0
+standard_version: 0.3.0
 has_api: false
 has_database: false
 layout_preset: python-package
 standard_edition: adaca
-standard_digest: 319f38461b9c13b3e0edadec81815f4a918d5abce4fef30b04a13ed28a3a326e
+standard_digest: 1e28bbb169f12e98a573e5905d4a443c101994b1380d15af4c4d45ece3fcc5e4

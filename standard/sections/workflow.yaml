@@ -39,6 +39,15 @@ stages:
 
 # 작업자가 선택하는 조건. API 사용 여부나 직무만으로 선택하지 않는다.
 contexts:
+  overengineering:
+    condition: review.overengineering
+    stages:
+      PLAN:     {review: review.overengineering.plan,     branches: [map.simplicity]}
+      DESIGN:   {review: review.overengineering.design,   branches: [map.simplicity]}
+      DO:       {review: review.overengineering.do,       branches: [map.simplicity]}
+      CHECK:    {review: review.overengineering.check,    branches: [map.simplicity]}
+      ANALYSIS: {review: review.overengineering.analysis, branches: [map.simplicity]}
+    evidence: [current_requirement, simpler_alternative, verification_result, decision]
   retry:
     condition: review.retry
     stages:

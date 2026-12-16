@@ -66,6 +66,26 @@ def test_old_checkout_pin_is_valid_for_a_project_but_not_for_release(upstream, c
         verify_release.verify(root)
 
 
+def test_020_projects_keep_their_own_workflow(upstream, tmp_path, capsys):
+    base, _ = upstream
+    archive = base / "versions/0.2.0"
+    root = tmp_path / "pinned"
+    root.mkdir()
+    run(capsys, archive, root, "init", *ARGS)
+    before = tree(root)
+    assert yaml_io.load(root / MARKER)["standard_digest"] == (
+        "319f38461b9c13b3e0edadec81815f4a918d5abce4fef30b04a13ed28a3a326e")
+    for tool in ("codex", "claude"):
+        flow = run(capsys, base, root, "workflow", "--tool", tool, "--json")
+        assert flow["version"] == "0.2.0" and Path(flow["guide_root"]) == archive / "guides"
+        assert "overengineering" not in json.dumps(flow)
+        assert cli.main(["--standard", str(base), "--root", str(root), "workflow",
+                         "--tool", tool, "--context", "overengineering"]) == 2
+        assert "overengineering" in capsys.readouterr().err
+    assert run(capsys, base, root, "check", "--json")["state"] == "compliant"
+    assert tree(root) == before
+
+
 @pytest.mark.parametrize("field,value", [
     ("standard_version", "older"), ("standard_digest", "a" * 64),
     ("standard_edition", "wrong"), ("standard_digest", None), ("missing", None),

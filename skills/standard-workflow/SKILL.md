@@ -21,6 +21,8 @@ description: 회사 엔지니어링 표준(AI Harness Engineering Standard)이 �
 sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root "$PWD" workflow --tool claude --lang ko --context retry --json
 ```
 
+새 추상화·의존성·절차를 제안하거나 과설계 검토 요청을 받으면 선택된 표준에서 지원하는 경우 `--context overengineering`을 사용한다. 필수 보호 조건을 포함한 같은 기준으로 단순한 대안을 비교한다. 유지·단순화·보류 판단과 근거, 재검토 조건을 남긴다. 작은 작업은 기존 요약에 기록하고 이전 판은 해당 판의 안내를 유지한다.
+
 영어는 `--lang en`을 쓴다. 일반 작업은 `--context retry`를 빼고 해당 조건을 고른다. 선택된 버전의 `guide_root`에서 원칙 지도와 단계별 참조를 읽는다. 가이드가 없거나 CLI만 통과한 경우 업무 결과를 미확인으로 남긴다. 대상 프로젝트의 `docs/`에 단계·항목 ID·판단·근거·다음 조치를 기록한다. 수용 근거가 충분하고 P0·P1이 해소되었을 때만 `workflow.completion`에 따라 완료한다.
 
 ## 영향 범위 판단 — 어떤 문서를 갱신하는가
