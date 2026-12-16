@@ -84,7 +84,8 @@ def _tree(root: Path) -> dict:
     return rows
 
 
-def publish(out: Path, build_and_validate: Callable[[Path], None]) -> str:
+def publish(out: Path, build_and_validate: Callable[[Path], None], *,
+            recheck: Callable[[], None] | None = None) -> str:
     """Give each run a private sibling. Never clean, repair or replace the final tree."""
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=PREFIX, dir=out.parent) as folder:
@@ -92,12 +93,17 @@ def publish(out: Path, build_and_validate: Callable[[Path], None]) -> str:
         stage.mkdir()
         build_and_validate(stage)
         expected = _tree(stage)
+        if recheck is not None:
+            recheck()
         try:
             _rename_exclusive(stage, out)
         except OSError as exc:
             if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
                 raise
-            if expected != _tree(out):
+            actual = _tree(out)
+            if recheck is not None:
+                recheck()
+            if expected != actual:
                 raise ManifestInvalid(f"기존 파생판과 충돌합니다. 다른 출력 경로를 지정하세요: {out}") from exc
             return "reused"
         return "created"

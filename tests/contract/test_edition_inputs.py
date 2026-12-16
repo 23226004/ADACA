@@ -334,3 +334,169 @@ def test_v2_history_checks_original_bytes_and_excluded_channel(repos, tmp_path):
     plan["goals"]["engine"] = plan["goals"]["plugin"] = next_patch(updated["version"])
     with pytest.raises(ManifestInvalid, match="제외한 plugin"):
         pe.prepare(source, base, ledger, json.dumps(plan).encode(), out=tmp_path / "bad")
+
+
+@pytest.fixture
+def retained(repos, tmp_path):
+    """Give the destination its own adoption history, guidance, reference and skill notes."""
+    from autodocs.platform import yaml_io
+    from tools import build_standard_index
+
+    source, base, db, review = repos
+    target = tmp_path / "local"
+    shutil.copytree(base, target)
+    for name in ("docs/adr/local.md", "docs/project/README.md", "ref/notes.md", "CHANGELOG.md",
+                 "standard/DECISIONS.md", "docs/guides/diagram.svg"):
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"Local history 0.1.0\r\n")
+    skill = target / "adapters/codex" / pe.CORE_SKILL / "SKILL.md"
+    skill.write_bytes(skill.read_bytes() + b"\r\nLocal invocation.\r\n")
+    tree = target / "standard"
+    archive = tree / "versions/0.1.7"
+    shutil.copytree(tree, archive, ignore=shutil.ignore_patterns("versions"))
+    shutil.copytree(target / "docs/guides", archive / "guides")
+    old = yaml_io.load(archive / "manifest.yaml")
+    old["standard"]["version"] = "0.1.7"
+    yaml_io.dump(old, archive / "manifest.yaml")
+    index = build_standard_index.build(tree, ["versions/0.1.7"])
+    yaml_io.dump(index, tree / versions.INDEX)
+    default = yaml_io.load(tree / "manifest.yaml")
+    default["standard"]["supported_versions"] = {"0.1.7": index["versions"][0]["digest"]}
+    yaml_io.dump(default, tree / "manifest.yaml")
+    pin = standard_pin(target)
+    from autodocs.features import profile
+    marker = target / ".standard/project.yaml"
+    yaml_io.dump(profile.pinned(yaml_io.load(marker), versions.fingerprint(standard.load_manifest(tree))), marker)
+    amended = dict(review, target=dict(review["target"], base_sha=commit(target)),
+                   goals=dict(review["goals"], digest=pin["digest"]))
+    return source, target, db, json.dumps(amended).encode()
+
+
+def test_retains_only_own_archive_and_documents(retained, tmp_path):
+    target = retained[1]
+    out = tmp_path / "out"
+    assert pe.prepare(*retained, out=out).startswith("created")
+    for name in ("docs/adr/local.md", "docs/project/README.md", "CHANGELOG.md", ".standard/project.yaml",
+                 "standard/DECISIONS.md", "docs/guides/diagram.svg",
+                 "standard/versions/index.yaml", f"adapters/codex/{pe.CORE_SKILL}/SKILL.md"):
+        assert (target / name).read_bytes() == (out / name).read_bytes()
+    assert not (out / "ref").exists()
+    assert not (out / "standard/versions/0.1.0").exists()
+    assert not (out / "standard/versions/0.2.0").exists()
+    resolved = versions.resolve(standard.read_entry(out / "standard"), ("fixture", "0.1.7"), None)
+    assert versions.fingerprint(resolved[0]).version == "0.1.7"
+    assert pe.prepare(*retained, candidate=git(target, "rev-parse", "HEAD")).startswith("AC-06")
+
+
+@pytest.mark.parametrize("name", [
+    "ref/notes.md", "docs/adr/local.md", "standard/versions/0.1.7/guides/engineering-workflow.md",
+    "standard/DECISIONS.md", "docs/guides/diagram.svg",
+    "standard/versions/index.yaml", "CHANGELOG.md", f"adapters/codex/{pe.CORE_SKILL}/SKILL.md",
+])
+def test_final_commit_cannot_drop_or_rewrite_local_files(retained, name):
+    target = retained[1]
+    path = target / name
+    if name.startswith("ref/"):
+        path.unlink()
+    elif name == "CHANGELOG.md":
+        path.chmod(0o755)
+    else:
+        path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(ManifestInvalid, match="보존"):
+        pe.prepare(*retained, candidate=commit(target))
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_concurrent_reviewed_publication_preserves_winner(repos, monkeypatch, tmp_path, same):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    source, target, db, review = repos
+    out = tmp_path / "result"
+    ready = Barrier(2, timeout=40)
+    exclusive = pe.atomic_output._rename_exclusive
+
+    def interleave(stage, dest):
+        ready.wait()
+        exclusive(stage, dest)
+
+    def publish(plan):
+        try:
+            return pe.prepare(source, target, db, json.dumps(plan).encode(), out=out).split()[0]
+        except ManifestInvalid as exc:
+            assert "충돌" in str(exc)
+            return "conflict"
+
+    next_version = next_patch(review["goals"]["engine"])
+    changed = dict(review, goals=dict(review["goals"], engine=next_version, plugin=next_version))
+    plans = [review, review if same else changed]
+    with monkeypatch.context() as patch:
+        patch.setattr(pe.atomic_output, "_rename_exclusive", interleave)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(publish, plans))
+    assert sorted(results) == (["created", "reused"] if same else ["conflict", "created"])
+    winner = plans[results.index("created")]
+    assert av.engine_version(out) == winner["goals"]["engine"]
+    assert av.plugin_version(out) == winner["goals"]["plugin"]
+    assert publish(winner) == "reused"
+    assert list(tmp_path.iterdir()) == [out]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_recheck_after_tree_read_protects_new_and_reused_output(retained, tmp_path, monkeypatch, existing):
+    out = tmp_path / "out"
+    if existing:
+        pe.prepare(*retained, out=out)
+    tree = pe.atomic_output._tree
+    before = tree(out) if existing else None
+    original = git(retained[1], "rev-parse", "refs/remotes/origin/main")
+
+    def drift(root):
+        actual = tree(root)
+        if (root == out) == existing:
+            git(retained[1], "update-ref", "refs/remotes/origin/main", "HEAD")
+        return actual
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pe.atomic_output, "_tree", drift)
+        with pytest.raises(ManifestInvalid, match="origin/main"):
+            pe.prepare(*retained, out=out)
+    assert (tree(out) if out.exists() else None) == before
+    git(retained[1], "update-ref", "refs/remotes/origin/main", original)
+    assert pe.prepare(*retained, out=out).startswith("reused" if existing else "created")
+
+
+def test_lost_publication_response_is_recoverable(retained, tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    rename = pe.atomic_output._rename_exclusive
+
+    def interrupted(stage, dest):
+        rename(stage, dest)
+        raise OSError("publication response lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pe.atomic_output, "_rename_exclusive", interrupted)
+        with pytest.raises(OSError, match="response lost"):
+            pe.prepare(*retained, out=out)
+    before = pe.atomic_output._tree(out)
+    assert pe.prepare(*retained, out=out).startswith("reused")
+    assert before == pe.atomic_output._tree(out)
+
+
+@pytest.mark.parametrize("defect", ["missing", "duplicate", "reverse"])
+def test_ambiguous_skill_never_publishes(retained, tmp_path, defect):
+    source, base, db, raw = retained
+    path = base / pe.SKILL
+    start, end = "<!-- workflow-lookup -->", "<!-- /workflow-lookup -->"
+    text = path.read_text()
+    if defect == "reverse":
+        text = text.replace(start, "TEMP").replace(end, start).replace("TEMP", end)
+    else:
+        text = text.replace(start, "" if defect == "missing" else start * 2)
+    path.write_text(text)
+    review = json.loads(raw)
+    review["target"]["base_sha"] = commit(base)
+    with pytest.raises(ManifestInvalid, match="workflow-lookup"):
+        pe.prepare(source, base, db, json.dumps(review).encode(), out=tmp_path / "out")
+    assert not (tmp_path / "out").exists()

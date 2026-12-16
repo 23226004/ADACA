@@ -135,8 +135,7 @@ Use the engine version in `pyproject.toml` and the plugin version in `.claude-pl
 : "${PREVIOUS_PLUGIN:?approved prior plugin commit required}"
 python -m tools.artifact_versions . "$PREVIOUS" --plugin-ref "$PREVIOUS_PLUGIN"
 python -m tools.verify_release .
-python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN"
-python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --scope project
+python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --scope both
 ```
 
 공급 이력이 바뀌면 첫 명령의 출력을 검토해 `tools/release-baseline.json`을 갱신하고 커밋한 후 검증한다. 이전 기록은 원본과 함께 보존한다. `--installer-python <절대경로>`를 반복하면 여러 Python에서 등록 대역을 사용해 설치 조건을 확인한다. 지원 인터프리터에는 PyYAML이 필요하다. 실제 플러그인 갱신 검사는 별도의 격리된 로컬 Git 마켓에서 실행한다.
@@ -156,19 +155,21 @@ Run in the trusted checkout containing the candidate selection rules. For a skip
 
 ```sh
 COMMIT=$(git rev-parse --verify HEAD)
-for SCOPE in user project; do
-  python -m tools.check_upgrade --candidate "$COMMIT" --scope "$SCOPE" \
-    --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" \
-    --supply-approvals "$APPROVALS" --from-engine "$START_ENGINE" \
-    --from-plugin "$START_PLUGIN" || exit 1
-done
+python -m tools.check_upgrade --candidate "$COMMIT" --scope both \
+  --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" \
+  --supply-approvals "$APPROVALS" --from-engine "$START_ENGINE" \
+  --from-plugin "$START_PLUGIN"
 ```
+
+`--scope both`는 같은 실행에서 사용자·프로젝트 설치를 별도 프로필로 검사한다. 조건이 같으면 휠의 갱신·재시도·신규 설치 결과만 공유한다. 환경이 달라지거나 비교 근거가 부족하면 휠 검사를 반복한다. 공급 이력이나 파일 해시가 바뀌면 중단한다. `--scope user` 또는 `--scope project` 단독 실행은 매번 자체 검사를 수행한다. 앞의 예시는 로컬 진단용이다. 공급 전에는 아래 절차로 실제 배포 파일까지 확인한다.
+
+Use `--scope both` to test separate user and project profiles in one invocation. Only wheel results can be shared. Environment drift or missing comparison evidence triggers a repeat. Delivery drift or a hash mismatch stops the run. Standalone scopes never share results. The examples above are local diagnostics. For release coverage, use the command below with the built record.
 
 #### 배포 후보 만들기와 재검증 / Building and rechecking a release candidate
 
-아래 HEAD가 승인된 커밋인지 확인한다. 위의 두 설치 범위 검사도 같은 커밋으로 실행한다. 새 출력 경로를 사용한다.
+승인한 HEAD에서 새 출력 경로를 사용한다. 공동 공급은 빌드 직후 같은 커밋과 `release.json`을 지정해 두 설치 범위를 한 번에 검사한다. `record=local-only` 결과는 발행 휠 검증 근거로 쓰지 않는다.
 
-Confirm that HEAD is the approved commit. Use that same commit for both upgrade scopes and a new output directory.
+Confirm the approved HEAD and use a new output directory. For joint delivery, check both scopes against that commit and `release.json` immediately after building. A `record=local-only` run covers local wheels only.
 
 ```sh
 REPOSITORY=https://github.com/23226004/ADACA
@@ -176,6 +177,9 @@ EDITION=adaca
 COMMIT=$(git rev-parse --verify HEAD)
 OUTPUT="$PWD/dist/$EDITION-$COMMIT"
 python -m tools.release_candidate --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT"
+python -m tools.check_upgrade --scope both --candidate "$COMMIT" \
+  --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" \
+  --release-record "$OUTPUT/release.json" || exit 1
 # 게시 직전에 같은 환경에서 실행 / Run again immediately before publication
 python -m tools.release_candidate --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT" --recheck
 ```
@@ -269,6 +273,10 @@ Keep the same approval and attempt IDs for the actions below. Stop on lost respo
 | `PASS reused` | 기존 결과를 그대로 사용한다. The existing tree matched a freshly validated candidate, including history, file contents and modes. |
 | 충돌 / Conflict | 기존 경로를 보존하고 입력을 확인한 뒤 새 경로를 지정한다. Preserve the existing result, review inputs and choose a new path. |
 | 중단·응답 유실 / Interrupted or response lost | 같은 입력과 최종 경로로 다시 실행한다. Retry with the same inputs and destination. |
+
+대상의 루트 Markdown 문서, `docs/`의 고유 문서와 가이드 부속 파일, `standard/DECISIONS.md`, `.standard/`, `standard/versions/`와 지원 지문은 대상 기준 커밋에서 유지한다. 공통 가이드, 현재 버전 표기, Codex 스킬 조회 구간은 검토 규칙을 따른다. `ref/`는 생성 폴더에 넣지 않는다. 최종 커밋에서 기존 자료의 경로·내용·실행 권한을 대조하므로 대상 디렉터리를 통째로 교체하지 않는다.
+
+Keep the target's root Markdown files, local documents, guide assets, `standard/DECISIONS.md`, project marker, archived standards and support pins. The shared guides, current version slots and Codex lookup block follow the reviewed rules. Leave `ref/` in the destination repository. Final verification checks paths, bytes and executable bits including those references. Apply only reviewed changes.
 
 강제 종료 뒤 남은 `.autodocs-edition-*`는 최종 결과로 사용하지 않는다. 소유자와 실행 종료를 확인하기 전에는 정리하지 않는다.
 

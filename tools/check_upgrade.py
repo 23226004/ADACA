@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from autodocs.platform import yaml_io
 from tools import artifact_versions as artifacts
-from tools import install_paths, release_files
+from tools import install_paths, release_files, supply_history, supply_ledger
 from tools.verify_release import ARTIFACT_ERRORS, require, verify
 
 
@@ -79,12 +82,68 @@ def check_paths(root, plan, target, stage, failures):
     return not errors
 
 
-def wheel_trials(tmp, old, new, expected, env, history, inventory, guide_index):
+def _hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _release_wheel(path, repo, candidate, new, inventory, channel):
+    """Bind the actual adjacent wheel to the pinned candidate before claiming release coverage."""
+    if path is None:
+        return None
+    require(not path.is_symlink() and path.is_file(), "release.json 파일 필요")
+    raw = path.read_bytes()
+    record = supply_history.parse(raw, "release.json")
+    tree = artifacts._git(repo, "rev-parse", candidate + "^{tree}").decode().strip()
+    fingerprint = artifacts.snapshot(new, candidate, inventory)
+    marker = yaml_io.load(new / ".standard/project.yaml")
+    expected = dict(commit=candidate, tree=tree, channel=channel, files=inventory,
+                    repository=fingerprint["repository"], edition=fingerprint["edition"],
+                    engine=artifacts.engine_version(new), plugin=artifacts.plugin_version(new),
+                    standard=dict(version=marker["standard_version"], digest=marker["standard_digest"]),
+                    fingerprints=fingerprint, recovery=artifacts.receipt(new))
+    for field, value in expected.items():
+        require(record.get(field) == value, f"release.json: {field} 불일치")
+    name = f"autodocs-{artifacts.engine_version(new)}-py3-none-any.whl"
+    wheel = release_files.regular(path.parent, name)
+    digest = _hash(wheel)
+    require(record.get("artifacts", {}).get(name) == digest, "release.json: 보관 휠 해시 불일치")
+    return hashlib.sha256(raw).hexdigest(), digest
+
+
+def _environment(env, interpreters):
+    """Only compare within this process. No environment values are written to the report."""
+    paths = [Path(sys.executable), *interpreters]
+    uv = shutil.which("uv", path=env.get("PATH"))
+    if not uv:
+        return None
+    paths.append(Path(uv))
+    binaries = [(str(p.absolute()), p.resolve(), p.stat().st_size, p.stat().st_mtime_ns) for p in paths]
+    return (platform.system(), platform.machine(), sys.version, binaries, dict(env),
+            version("pyyaml"), version("hatchling"))
+
+
+def _heads(path, repo):
+    if path and path.is_file():
+        with supply_ledger.transaction(path, repo) as db:
+            rows = supply_ledger.read(db)["delivered"]
+            return tuple(rows[u]["approval_id"] for u in artifacts.UNITS)
+    if path:
+        return tuple(_hash(path / (u + ".json")) if (path / (u + ".json")).exists() else None
+                     for u in artifacts.UNITS)
+    return None
+
+
+def _wheels(tmp, old, new, env):
     wheels = {}
     for src in (old, new):
         dist = tmp / ("wheel-" + src.name)
         run(sys.executable, "-m", "hatchling", "build", "-t", "wheel", "-d", dist, cwd=src, env=env)
         wheels[src], = dist.glob("*.whl")
+    return wheels
+
+
+def wheel_trials(tmp, wheels, expected, env, history, inventory, guide_index):
+    old, new = wheels
     before_plan = install_paths.previous_wheel(old, wheels[old], history)
     current = install_paths.wheel_plan(new, wheels[new], files=inventory, index=guide_index)
     plan = install_paths.after_update(before_plan, current)
@@ -198,6 +257,25 @@ def plugin_trials(tmp, repo, previous, candidate, old, new, expected, scope, env
     require(results[0] == results[1] == results[2], "플러그인 갱신·재시도·신규 설치 조회 불일치")
 
 
+def _scopes(scope, channel, *, preflight, wheel, plugin, environment):
+    """One command owns the trial. A failed trial aborts before any later PASS."""
+    evidence = None
+    scopes = ("user", "project") if scope == "both" and channel != "engine" else (scope,)
+    for current in scopes:
+        preflight(current)
+        if channel != "plugin":
+            key = environment()
+            if current == "project" and evidence is not None and evidence == key:
+                print("PASS wheel shared=user scope=project channel=plugin")
+            else:
+                if current == "project" and scope == "both":
+                    print("RECHECK wheel scope=project reason=environment-or-evidence")
+                wheel(current)
+                evidence = key if key is not None and key == environment() else None
+        if channel != "engine":
+            plugin(current)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous", required=True, help="직전 배포 커밋 또는 태그")
@@ -205,16 +283,19 @@ def main():
     parser.add_argument("--channel", choices=("both", "engine", "plugin"), default="both")
     parser.add_argument("--installer-python", type=Path, action="append", help="설치 하한을 확인할 인터프리터 (반복 가능)")
     parser.add_argument("--candidate", default="HEAD", help="검사할 커밋 (작업 폴더 변경 제외)")
-    parser.add_argument("--scope", choices=("user", "project"), default="user")
+    parser.add_argument("--scope", choices=("user", "project", "both"), default="user")
+    parser.add_argument("--release-record", type=Path, help="후보 release.json과 같은 폴더의 휠을 대조")
     parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
     parser.add_argument("--from-engine", help="건너뛰기 갱신의 공급 확인된 이전 엔진 SHA")
     parser.add_argument("--from-plugin", help="건너뛰기 갱신의 공급 확인된 이전 플러그인 SHA")
     args = parser.parse_args()
     if (args.from_engine and args.channel == "plugin") or (args.from_plugin and args.channel == "engine"):
         parser.error("출발 커밋은 검사하는 채널에만 지정하세요")
+    if args.channel == "plugin" and args.release_record:
+        parser.error("플러그인 전용 실행에는 휠 기록을 지정할 수 없습니다")
     repo = Path.cwd()
     env = {k: v for k, v in os.environ.items() if k not in
-           ("VIRTUAL_ENV", "PYTHONPATH", "AUTODOCS_STANDARD_DIR", "AUTODOCS_STRICT", "PYTHONHOME")}
+           ("VIRTUAL_ENV", "PYTHONPATH", "AUTODOCS_STANDARD_DIR", "AUTODOCS_STRICT", "AUTODOCS_ENGINE_ONLY", "PYTHONHOME")}
     env.update(PYTHONDONTWRITEBYTECODE="1", PIP_DISABLE_PIP_VERSION_CHECK="1", PIP_NO_INDEX="1")
     with TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir).resolve()
@@ -226,8 +307,14 @@ def main():
             plugin_old = tmp / "plugin-old"
             plugin_commit = artifacts.export_commit(repo, args.previous_plugin, plugin_old)
         prior = artifacts.receipt(new)
-        history = artifacts.trusted_history(repo, prior, candidate, previous, plugin_commit,
-                                            approvals=args.supply_approvals)
+        latest = previous, plugin_commit
+        approvals = _heads(args.supply_approvals, repo)
+
+        def trusted():
+            return artifacts.trusted_history(repo, prior, candidate, *latest, approvals=args.supply_approvals)
+
+        original = trusted()
+        history = original.copy()
         inventory = release_files.inventory(new)
         index = verify(new, files=inventory, history=history, channel=args.channel)
         # Keep version comparisons tied to the latest delivered heads even for a skip upgrade.
@@ -242,15 +329,57 @@ def main():
             plugin_old = tmp / "plugin-start"
             plugin_commit = artifacts.export_commit(repo, args.from_plugin, plugin_old)
         marker = yaml_io.load(new / ".standard/project.yaml")
-        for i, python in enumerate(args.installer_python or [sys.executable]):
-            installer_trial(tmp / f"installer-{i}", new, python, env)
-        if args.channel in ("engine", "both"):
-            if args.channel == "engine":
-                env["AUTODOCS_ENGINE_ONLY"] = "1"
-            wheel_trials(tmp, old, new, marker, env, history["engine"], inventory, index)
-        if args.channel in ("plugin", "both"):
-            plugin_trials(tmp, repo, plugin_commit, candidate, plugin_old, new, marker, args.scope, env,
-                          history["plugin"], inventory)
+        interpreters = args.installer_python or [Path(sys.executable)]
+        if args.channel == "engine":
+            env["AUTODOCS_ENGINE_ONLY"] = "1"
+        record = _release_wheel(args.release_record, repo, candidate, new, inventory, args.channel)
+        wheels = None
+        digests = None
+
+        def recheck():
+            for ref, pinned in ((args.candidate, candidate), (args.previous, latest[0]),
+                                (args.previous_plugin or args.previous, latest[1])):
+                current = artifacts._git(repo, "rev-parse", "--verify", "--end-of-options",
+                                         ref + "^{commit}").decode().strip()
+                require(current == pinned, "설치 검사 중 Git 참조 변경")
+            require(_heads(args.supply_approvals, repo) == approvals and trusted() == original,
+                    "설치 검사 중 직전 공급 변경")
+            require(record == _release_wheel(args.release_record, repo, candidate, new, inventory, args.channel),
+                    "설치 검사 중 release.json 변경")
+            if wheels:
+                require(tuple(_hash(p) for p in wheels.values()) == digests, "설치 검사 중 휠 해시 변경")
+            for unit, start, head in zip(artifacts.UNITS, (args.from_engine, args.from_plugin), latest):
+                if start is not None:
+                    origin = install_paths.origin(repo, args.supply_approvals, unit, start, head)
+                    require(origin == history[unit], f"설치 검사 중 {unit} 출발 이력 변경")
+
+        def preflight(scope):
+            work = tmp / scope
+            work.mkdir()
+            if scope == "project" and args.scope == "both":
+                recheck()
+                verify(new, files=inventory, history=original, channel="plugin")
+            for i, python in enumerate(interpreters):
+                installer_trial(work / f"installer-{i}", new, python, env)
+
+        def wheel(scope):
+            nonlocal wheels, digests
+            work = tmp / scope / "engine"
+            work.mkdir()
+            wheels = _wheels(work, old, new, env)
+            digests = tuple(_hash(p) for p in wheels.values())
+            require(record is None or record[1] == digests[1], "release.json: 설치 휠 해시 불일치")
+            wheel_trials(work, wheels, marker, env, history["engine"], inventory, index)
+            print(f"PASS wheels previous={digests[0]} candidate={digests[1]} "
+                  f"record={record[0] if record else 'local-only'}")
+
+        def plugin(scope):
+            plugin_trials(tmp / scope, repo, plugin_commit, candidate, plugin_old, new, marker,
+                          scope, env, history["plugin"], inventory)
+
+        _scopes(args.scope, args.channel, preflight=preflight, wheel=wheel, plugin=plugin,
+                environment=lambda: _environment(env, interpreters))
+        recheck()
         print(f"PASS {marker['standard_edition']} {previous}/{plugin_commit} -> {candidate} "
               f"scope={args.scope} channel={args.channel} upgrade/retry/fresh")
 

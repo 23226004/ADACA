@@ -45,7 +45,7 @@ def hashes(root: Path) -> dict:
     return common
 
 
-def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
+def expected(source: Path, edition: str, repo: str, *, destination: Path | None = None) -> dict[str, str]:
     """허용한 차이만 반영한 매니페스트와 가이드 원문을 구한다."""
     base = standard.load_manifest(source / "standard")
     ref = versions.fingerprint(base)
@@ -60,7 +60,16 @@ def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
     adapters["codex"]["provides"] = [{"skills": [CORE_SKILL]}]
     workflow = base["workflow"]
     del workflow["contexts"]["ui"], workflow["guides"]["ui"]
-    result = {"standard/manifest.yaml": yaml_io.dumps(entry)}
+    manifest = "standard/manifest.yaml"
+    result = {manifest: yaml_io.dumps(entry)}
+    if destination is not None:
+        # Keep the destination's archive promise, including its original position and bytes.
+        raw = (destination / manifest).read_bytes()
+        local = yaml_io.loads(raw.decode(), where=manifest)
+        if "supported_versions" in local["standard"]:
+            local["standard"].pop("supported_versions")
+            require(local == entry, "보존: 대상 지원 이력 외 매니페스트 변경")
+            result[manifest] = raw.decode()
     for key, path in entry["sections"].items():
         rel = "standard/" + path
         result[rel] = yaml_io.dumps(base[key]) if key in ("adapters", "workflow") else read(source / rel)
@@ -72,7 +81,8 @@ def expected(source: Path, edition: str, repo: str) -> dict[str, str]:
     return result
 
 
-def compare(source: Path, target: Path, review: edition_inputs.EditionInputs | None = None) -> None:
+def compare(source: Path, target: Path, review: edition_inputs.EditionInputs | None = None, *,
+            base: Path | None = None) -> None:
     model = standard.load_manifest(target / "standard")
     edition = model["standard"]["edition"]
     for owner, version in versions.read_index(model, optional=True):
@@ -83,7 +93,7 @@ def compare(source: Path, target: Path, review: edition_inputs.EditionInputs | N
             repo == review.target.repository.removeprefix("https://github.com/"),
             "review: 대상 판·저장소 불일치")
     require(versions.fingerprint(model) == review.target_standard(), "review: 대상 표준 지문 불일치")
-    wanted = expected(source, edition, repo)
+    wanted = expected(source, edition, repo, destination=base)
     for rel, content in wanted.items():
         path = release_files.regular(target, rel)
         require(path.read_bytes() == content.encode("utf-8") and not path.stat().st_mode & 0o111,
@@ -163,6 +173,48 @@ def prepare_installation(source: Path, downstream: Path, out: Path, prior: dict 
         (out / path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+SKILL = f"adapters/codex/{CORE_SKILL}/SKILL.md"
+
+
+def _skill(source: Path, base: Path) -> bytes:
+    """Only the common lookup block may change. Never synthesize a missing boundary."""
+    start, end = b"<!-- workflow-lookup -->", b"<!-- /workflow-lookup -->"
+
+    def split(path):
+        data = path.read_bytes()
+        require(data.count(start) == data.count(end) == 1 and data.index(start) < data.index(end),
+                f"보존: {path.name} workflow-lookup 구간 오류")
+        a, b = data.index(start), data.index(end) + len(end)
+        return data[:a], data[a:b], data[b:]
+
+    prefix, _, suffix = split(base / SKILL)
+    _, block, _ = split(source / "adapters/codex/adaca-workflow/SKILL.md")
+    return prefix + block + suffix
+
+
+def _owned(root: Path, *, final: bool):
+    """Files in exported Git trees, never a package selector. References stay in Git only."""
+    paths = [*root.glob("*.md"), root / "standard/DECISIONS.md"]
+    folders = ("docs", "standard/versions", ".standard")
+    for name in folders + (("ref",) if final else ()):
+        paths.extend((root / name).rglob("*"))
+    return {p.relative_to(root).as_posix(): p for p in paths if p.is_file()
+            and not (p.is_relative_to(root / "docs/guides") and p.suffix == ".md")
+            and p.relative_to(root).as_posix() not in ("README.md", edition_versions.CONTEXT)}
+
+
+def _preserved(source, base, root, *, final):
+    before, after = _owned(base, final=final), _owned(root, final=final)
+    require(before.keys() == after.keys(), f"보존 경로 불일치: {sorted(before.keys() ^ after.keys())}")
+    for name, path in before.items():
+        actual = after[name]
+        require(path.read_bytes() == actual.read_bytes() and
+                (path.stat().st_mode ^ actual.stat().st_mode) & 0o111 == 0, f"보존 파일 변경: {name}")
+    skill = release_files.regular(root, SKILL)
+    require(skill.read_bytes() == _skill(source, base) and
+            (skill.stat().st_mode ^ (base / SKILL).stat().st_mode) & 0o111 == 0, f"보존 파일 변경: {SKILL}")
+
+
 def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str],
               prior: dict, review: edition_inputs.EditionInputs) -> None:
     # Only propagate approved common runtime files. Guides, adapters and
@@ -171,12 +223,13 @@ def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str]
         if rel.startswith(tuple(name + "/" for name in COMMON)):
             (out / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, out / rel)
-    for name in ("tools", "tests", "docs/context", "docs/architecture",
-                 "docs/requirements", "docs/proposals", "docs/adr", "docs/releases"):
+    for name in ("tools", "tests"):
         shutil.copytree(source / name, out / name, ignore=IGNORE)
-    for name in ("pyproject.toml", "hatch_build.py", "uv.lock", "standard/DECISIONS.md", ".gitattributes",
-                 "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CHANGELOG.md", ".gitignore"):
+    for name in ("pyproject.toml", "hatch_build.py", "uv.lock", ".gitattributes", ".gitignore"):
         shutil.copy2(source / name, out / name)
+    for name, path in _owned(downstream, final=False).items():
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, out / name)
     for name in INSTALL:
         (out / name).parent.mkdir(exist_ok=True)
         shutil.copy2(downstream / name, out / name)
@@ -187,25 +240,15 @@ def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str]
         goal = goals.plugin if name == artifacts.PLUGIN else goals.engine
         path.write_bytes(edition_versions.replace_version(name, path.read_bytes(), goal))
     for name, data in edition_versions.documents(downstream, goals, review.target.edition).items():
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(downstream / name, out / name)
         (out / name).write_bytes(data)
     for rel, text in content.items():
         (out / rel).parent.mkdir(exist_ok=True, parents=True)
         (out / rel).write_text(text, encoding="utf-8")
-    # 파생판 고유의 설명과 호출 이름은 유지하고 공통 조회 절차만 연결한다.
-    rel = f"adapters/codex/{CORE_SKILL}/SKILL.md"
-    skill = read(downstream / rel)
-    original = read(source / "adapters/codex/adaca-workflow/SKILL.md")
-    marker = "## Find the references\n"
-    start, end = "<!-- workflow-lookup -->", "<!-- /workflow-lookup -->"
-    block = original[original.index(start):original.index(end) + len(end)]
-    if start in skill:
-        skill = skill[:skill.index(start)] + block + skill[skill.index(end) + len(end):]
-    else:
-        skill = skill.replace(marker, marker + "\n" + block + "\n", 1)
-    (out / rel).parent.mkdir(parents=True)
-    (out / rel).write_text(skill, encoding="utf-8")
-    write_candidate_marker(downstream, out)
+    (out / SKILL).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(downstream / SKILL, out / SKILL)
+    (out / SKILL).write_bytes(_skill(source, downstream))
 
 
 def _check_target(base, candidate, review):
@@ -223,8 +266,9 @@ def _check_target(base, candidate, review):
         require((before.stat().st_mode ^ after.stat().st_mode) & 0o111 == 0, f"{name}: 실행 모드 변경")
 
 
-def _validate(source, base, root, review, prior, rows):
-    compare(source, root, review)
+def _validate(source, base, root, review, prior, rows, *, final):
+    _preserved(source, base, root, final=final)
+    compare(source, root, review, base=base)
     _check_target(base, root, review)
     require(artifacts.receipt(root) == prior, "review: 직전 공급 기록 불일치")
     files = release_files.inventory(root)
@@ -264,8 +308,7 @@ def prepare(source_repo: Path, target_repo: Path, approvals: Path, raw: bytes, *
         require(versions.fingerprint(standard.load_manifest(base / "standard")) == review.target_standard(),
                 "review: 기준 표준 변경은 별도 이관 필요")
 
-        def validate(root):
-            _validate(source, base, root, review, prior, rows)
+        def recheck():
             edition_inputs.check_refs(review, source_repo, target_repo, candidate)
             require(edition_inputs.history(review, target_repo, approvals) == (prior, rows),
                     "review: 검증 중 직전 원본 변경")
@@ -273,18 +316,20 @@ def prepare(source_repo: Path, target_repo: Path, approvals: Path, raw: bytes, *
         if candidate is not None:
             final = Path(folder) / "final"
             require(artifacts.export_commit(target_repo, candidate, final) == candidate, "review: 후보 SHA 오류")
-            validate(final)
+            _validate(source, base, final, review, prior, rows, final=True)
+            recheck()
             tree = artifacts._git(target_repo, "rev-parse", candidate + "^{tree}").decode().strip()
             status = f"AC-06 candidate={candidate} tree={tree}"
         else:
             dest = atomic_output.destination(out, [source_repo, target_repo, approvals])
-            content = expected(source, review.target.edition, review.target.repository.removeprefix("https://github.com/"))
+            content = expected(source, review.target.edition,
+                               review.target.repository.removeprefix("https://github.com/"), destination=base)
 
             def build(stage):
                 _assemble(source, base, stage, content, prior, review)
-                validate(stage)
+                _validate(source, base, stage, review, prior, rows, final=False)
 
-            status = f"{atomic_output.publish(dest, build)} {dest}"
+            status = f"{atomic_output.publish(dest, build, recheck=recheck)} {dest}"
     return f"{status} review={review.review_sha256} channel={review.goals.channel} tool={head}"
 
 
