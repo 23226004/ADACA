@@ -247,9 +247,9 @@ def test_reviewed_candidate_detects_unapproved_changes(repos, tmp_path, edit):
     elif edit == "plugin_setting":
         replace(av.PLUGIN, '"description": "', '"description": "other ')
     elif edit == "context":
-        replace(edition_versions.CONTEXT, "엔진과 Claude Code 플러그인 ", "엔진과 Claude Code 플러그인 9.")
+        replace(edition_versions.CONTEXT, "- 단계: 개발. 엔진 ", "- 단계: 개발. 엔진 9.")
     elif edit == "readme_ko":
-        replace("README.md", "다음 배포 후보는 각각 **", "다음 배포 후보는 각각 **9.")
+        replace("README.md", "엔진 **", "엔진 **9.")
     else:
         replace("README.md", "Update the marketplace and plugin in their original scope.", "")
     with pytest.raises(ManifestInvalid, match=r"pyproject|uv\.lock|plugin|market|prepare_edition|README|project-context"):
@@ -265,18 +265,21 @@ def test_independent_goals_require_distinct_document_slots(repos, tmp_path):
     engine, plugin = next_patch(old), next_patch(next_patch(old))
     review = dict(initial, goals=dict(initial["goals"], engine=engine, plugin=plugin))
     out = tmp_path / "out"
+    # Model an old joint slot explicitly, even when the source now documents separate versions.
+    readme = clone / "README.md"
+    split = f"엔진 **{old}**과 Claude Code 플러그인 **{old}**이다."
+    joint = f"엔진과 Claude Code 플러그인의 다음 배포 후보는 각각 **{old}**이다."
+    assert split in readme.read_text()
+    readme.write_text(readme.read_text().replace(split, joint))
+    review["target"] = dict(initial["target"], base_sha=commit(clone))
     with pytest.raises(ManifestInvalid, match="개별 표기"):
         pe.prepare(source, clone, db, json.dumps(review).encode(), out=out)
     assert not out.exists()
-    readme = clone / "README.md"
-    text = readme.read_text().replace(f"엔진과 Claude Code 플러그인의 다음 배포 후보는 각각 **{old}**이다.",
+    text = readme.read_text().replace(joint,
                                      f"엔진 **{old}**과 Claude Code 플러그인 **{old}**이며 표준은 **{std}**이다.")
     text = text.replace("Update the marketplace", f"The trial engine is {old} and the plugin is {old} "
                         f"with standard {std}. Preserve local history {old}. Update the marketplace", 1)
     readme.write_text(text)
-    context = clone / edition_versions.CONTEXT
-    context.write_text(context.read_text().replace(f"엔진과 Claude Code 플러그인 {old}",
-                                                   f"엔진 {old}과 Claude Code 플러그인 {old}"))
     review["target"] = dict(initial["target"], base_sha=commit(clone))
     pe.prepare(source, clone, db, json.dumps(review).encode(), out=out)
     assert (av.engine_version(out), av.plugin_version(out)) == (engine, plugin)
