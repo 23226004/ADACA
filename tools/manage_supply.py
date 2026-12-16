@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from autodocs.foundation import ManifestInvalid
 from tools import artifact_versions as av, release_candidate as rc, release_files as rf
 from tools import supply_ledger as ledger
 from tools.supply_history import parse, require
@@ -38,36 +40,69 @@ def _approval(receipt, unit, tree, fmt, digest, fields, previous):
                 record_format=fmt, record_sha256=digest)
 
 
-def initialize(path, repo, engine, plugin):
-    """Bootstrap once from independently confirmed, unmarked 0.1.0 commits."""
+def initialize(path, repo, engine, plugin, *, first_engine=None, evidence=None):
+    """Publish a complete ledger once. Only confirmed deliveries get initial events."""
     ledger.external(path, repo)
     require(not path.exists(), "이력 덮어쓰기 금지")
-    require(all(re.fullmatch("[0-9a-f]{40}", ref) for ref in (engine, plugin)), "전체 커밋 SHA 필요")
-    prior = av.historical(repo, engine, plugin)
+    require((engine is None) == (first_engine is not None) == (evidence is not None),
+            "직전 엔진 또는 미발행 결정 중 하나 필요")
+    refs = {"plugin": plugin} if engine is None else {"engine": engine, "plugin": plugin}
+    require(all(isinstance(ref, str) and re.fullmatch("[0-9a-f]{40}", ref) for ref in refs.values()),
+            "전체 커밋 SHA 필요")
+    if engine is None:
+        decision = ledger.decision(evidence, first_engine)
+        require(all(decision[k] == v for k, v in av._identity(repo).items()), "미발행 결정 저장소·판 불일치")
+        prior = av.historical(repo, plugin)
+    else:
+        prior = av.historical(repo, engine, plugin)
     for k, v in av._identity(repo).items():
         require(prior[k] == v, "초기 배포판 불일치")
     rows = []
-    for unit, commit in zip(av.UNITS, (engine, plugin)):
+    for unit, commit in refs.items():
         tree = av._git(repo, "rev-parse", commit + "^{tree}").decode().strip()
-        rows.append(_approval(prior, unit, tree, "legacy", None, {}, None))
-    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    with ledger.transaction(path, repo, write=True) as db:
-        db.execute("""CREATE TABLE approvals(approval_id TEXT PRIMARY KEY, unit TEXT, seq INTEGER,
-                   version TEXT, body TEXT NOT NULL, record BLOB, UNIQUE(unit,seq), UNIQUE(unit,version))""")
-        db.execute("""CREATE TABLE events(id INTEGER PRIMARY KEY, approval_id TEXT REFERENCES approvals,
-                   state TEXT, attempt TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
-        for table in ("approvals", "events"):
-            for op in ("UPDATE", "DELETE"):
-                db.execute(f"""CREATE TRIGGER block_{table}_{op} BEFORE {op} ON {table}
-                           BEGIN SELECT RAISE(ABORT,'append only'); END""")
-        for row in rows:
-            _append(db, row, None, initial=True)
-        return ledger.read(db)["delivered"]
+        row = _approval(prior, unit, tree, "legacy", None, {}, None)
+        if first_engine:
+            row["first_engine_sha256"] = first_engine
+        rows.append(row)
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        stage = Path(tmp) / "history.db"
+        stage.touch(mode=0o600, exist_ok=False)
+        with ledger.transaction(stage, repo, write=True) as db:
+            _create(db, rows, first_engine, evidence)
+        with ledger.transaction(stage, repo) as db:
+            heads = _state(db, repo)["delivered"]
+        try:
+            # Hard linking a closed SQLite file is atomic and cannot replace an existing name.
+            os.link(stage, path)
+        except FileExistsError as exc:
+            raise ManifestInvalid("이력 덮어쓰기 금지") from exc
+        return heads
+
+
+def _create(db, rows, first_engine, evidence):
+    tables = ["approvals", "events"]
+    if first_engine:
+        db.execute("""CREATE TABLE engine_start(id INTEGER PRIMARY KEY CHECK(id=1),
+                   digest TEXT NOT NULL, evidence BLOB NOT NULL)""")
+        db.execute("INSERT INTO engine_start VALUES(1,?,?)", (first_engine, evidence))
+        db.execute("""CREATE TRIGGER block_engine_start_INSERT BEFORE INSERT ON engine_start
+                   BEGIN SELECT RAISE(ABORT,'immutable'); END""")
+        tables.append("engine_start")
+    db.execute("""CREATE TABLE approvals(approval_id TEXT PRIMARY KEY, unit TEXT, seq INTEGER,
+               version TEXT, body TEXT NOT NULL, record BLOB, UNIQUE(unit,seq), UNIQUE(unit,version))""")
+    db.execute("""CREATE TABLE events(id INTEGER PRIMARY KEY, approval_id TEXT REFERENCES approvals,
+               state TEXT, attempt TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    for table in tables:
+        for op in ("UPDATE", "DELETE"):
+            db.execute(f"""CREATE TRIGGER block_{table}_{op} BEFORE {op} ON {table}
+                       BEGIN SELECT RAISE(ABORT,'append only'); END""")
+    for row in rows:
+        _append(db, row, None, initial=True)
 
 
 def _state(db, repo):
     state = ledger.read(db)
-    require(all(state["delivered"]["engine"][k] == v for k, v in av._identity(repo).items()),
+    require(all(state["delivered"]["plugin"][k] == v for k, v in av._identity(repo).items()),
             "저장소·배포판과 승인 이력 불일치")
     return state
 
@@ -82,6 +117,7 @@ def plugin_record(path, repo, commit, output):
     ledger.external(output, repo)
     require(output.name == "plugin-release.json" and not output.exists(), "새 plugin-release.json 경로 필요")
     heads = status(path, repo)["delivered"]
+    require("engine" in heads, "최초 엔진은 공동 공급 기록 필요")
     candidate = rc.Commit(repo, commit)
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "input"
@@ -116,41 +152,88 @@ def _verify_candidate(repo, unit, file, digest):
         # This is a new approval. Only candidates are subject to today's selection.
         files = record["files"]
         require(rf.inventory(root) == files, "후보 선택 목록 불일치")
-        verify(root, files=files, channel=unit)
         prior = av.receipt(root)
+        first = prior["engine"] == {"state": "unpublished"}
+        index = verify(root, files=files, channel="both" if first else unit)
+        if first:
+            require(record["channel"] == "both", "최초 엔진은 공동 후보 필요")
+            version = record["engine"]
+            rc.verify_sdist(root, rf.regular(file.parent, f"autodocs-{version}.tar.gz"), files=files)
+            rc.verify_wheel(root, rf.regular(file.parent, f"autodocs-{version}-py3-none-any.whl"),
+                            index, files=files)
         if fmt == "release.json":
             require(record["recovery"] == prior, "내장 기록 불일치")
         fields = av.projection(root, files, unit)[1]
     return raw, record, fields, prior
 
 
-def approve(path, repo, unit, previous_id, file, digest):
-    """Validate outside the lock, then compare the targeted channel and append atomically."""
-    # An idempotent lookup of an old release must not run a newer selector.
+def _existing(db, path, state, unit, digest, previous_id, first_engine):
+    for row in state["approvals"].values():
+        if row["unit"] == unit and row["record_sha256"] == digest:
+            require(row.get("first_engine_sha256") == first_engine and
+                    row["previous_id"] == previous_id, "재요청의 승인 기준 불일치")
+            ledger.original(db, path, row)
+            return row
+    return None
+
+
+def _first_binding(db, path, state, unit, first_engine, record, digest, prior):
+    """Bind each half to the same decision. Never substitute the newly delivered plugin as prior."""
+    heads = state["delivered"]
+    if "engine" in heads:
+        require(first_engine is None and prior["engine"] != {"state": "unpublished"},
+                "최초 엔진 재승인 금지")
+        return {}
+    require(first_engine == state["engine_start"]["evidence_sha256"] and
+            prior["engine"] == {"state": "unpublished"}, "최초 엔진 근거 불일치")
+    require(not state["pending"] and record["channel"] == "both", "미확정 시도 또는 공동 기록 누락")
+    binding = {"first_engine_sha256": first_engine}
+    plugin = heads["plugin"]
+    if unit == "plugin":
+        require(plugin["record_format"] == "legacy", "공동 기록의 엔진 확인 대기")
+    else:
+        require(plugin["record_format"] == "release.json" and plugin["record_sha256"] == digest
+                and plugin["commit"] == record["commit"] and plugin["tree"] == record["tree"],
+                "동일 기록의 플러그인 공급 확인 필요")
+        ledger.original(db, path, plugin)
+        binding["plugin_approval_id"] = plugin["approval_id"]
+        plugin = state["approvals"][plugin["previous_id"]]
+    require(av._unit(prior, "plugin") == dict(plugin["fingerprint"], version=plugin["version"],
+                                               commit=plugin["commit"]), "직전 플러그인 불일치")
+    return binding
+
+
+def approve(path, repo, unit, previous_id, file, digest, *, first_engine=None):
+    """Verify outside the lock and compare delivery state again before appending."""
     require(unit in av.UNITS and not file.is_symlink() and file.is_file(), "승인 단위·파일 오류")
     require(rc._hash(file) == digest, "승인할 기록 해시 불일치")
+    require((previous_id is None) == (first_engine is not None and unit == "engine"),
+            "최초 엔진 승인만 직전 ID 없이 요청할 수 있습니다")
+    # A replay returns the original approval without running a newer selector.
     with ledger.transaction(path, repo) as db:
-        for row in _state(db, repo)["approvals"].values():
-            if row["unit"] == unit and row["record_sha256"] == digest:
-                ledger.original(db, path, row)
-                return row
+        existing = _existing(db, path, _state(db, repo), unit, digest, previous_id, first_engine)
+        if existing:
+            return existing
     raw, record, fields, prior = _verify_candidate(repo, unit, file, digest)
     pin = record["fingerprints"]
     with ledger.transaction(path, repo, write=True) as db:
         state = _state(db, repo)
-        head = state["delivered"][unit]
-        require(all(head[k] == pin[k] for k in ("repository", "edition")), "다른 저장소·배포판")
+        existing = _existing(db, path, state, unit, digest, previous_id, first_engine)
+        if existing:
+            return existing
+        head = state["delivered"].get(unit)
+        require(all(state["delivered"]["plugin"][k] == pin[k] for k in ("repository", "edition")),
+                "다른 저장소·배포판")
         version = pin[unit]["version"]
-        for row in state["approvals"].values():
-            if row["unit"] == unit and row["version"] == version:
-                require(row["record_sha256"] == digest, "같은 버전의 다른 공급 기록")
-                return row
-        require(previous_id == head["approval_id"], "직전 승인 변경, 다시 검증하세요")
+        require(not any(row["unit"] == unit and row["version"] == version
+                        for row in state["approvals"].values()), "같은 버전의 다른 공급 기록")
+        binding = _first_binding(db, path, state, unit, first_engine, record, digest, prior)
+        require(previous_id == (head["approval_id"] if head else None), "직전 승인 변경, 다시 검증하세요")
         require(unit not in state["pending"], "채널 공급 미확정")
-        require(tuple(map(int, version.split("."))) > tuple(map(int, head["version"].split("."))),
-                "직전 승인보다 높은 버전 필요")
+        if head:
+            require(tuple(map(int, version.split("."))) > tuple(map(int, head["version"].split("."))),
+                    "직전 승인보다 높은 버전 필요")
         for name, current in state["delivered"].items():
-            # The other half of a joint delivery may have succeeded already.
             if name != unit and current["record_sha256"] == digest:
                 continue
             expected = dict(current["fingerprint"], version=current["version"], commit=current["commit"])
@@ -159,6 +242,7 @@ def approve(path, repo, unit, previous_id, file, digest):
             if current["record_format"] != "legacy":
                 ledger.original(db, path, current)
         row = _approval(pin, unit, record["tree"], file.name, digest, fields, head)
+        row.update(binding)
         key = _append(db, row, raw)
         return ledger.read(db)["approvals"][key]
 
@@ -169,8 +253,12 @@ def _lookup(db, path, repo, key):
     row = state["approvals"][key]
     require(row["record_format"] != "legacy", "최초 기준 재공급 금지")
     if row["state"] != "delivered":
-        require(state["delivered"][row["unit"]]["approval_id"] == row["previous_id"],
-                "직전 승인 변경")
+        head = state["delivered"].get(row["unit"])
+        require((head["approval_id"] if head else None) == row["previous_id"], "직전 승인 변경")
+        if "plugin_approval_id" in row:
+            plugin = state["delivered"]["plugin"]
+            require(plugin["approval_id"] == row["plugin_approval_id"], "플러그인 승인 변경")
+            ledger.original(db, path, plugin)
     return row, state, parse(ledger.original(db, path, row), "approved record")
 
 
@@ -215,6 +303,9 @@ def confirm(path, repo, key, attempt, *, market_commit=None, artifacts=None):
             return market_commit
         require(market_commit is None and artifacts is not None and artifacts.is_dir()
                 and not artifacts.is_symlink(), "발행 파일 확인 필요")
+        if "first_engine_sha256" in row:
+            rc.verify_artifacts(artifacts, record)
+            return ledger.encode(record["artifacts"])
         hashes = {name: rc._hash(rf.regular(artifacts, name)) for name in record["artifacts"]}
         require(hashes == record["artifacts"], "발행 파일 해시 불일치")
         return ledger.encode(hashes)
@@ -227,8 +318,10 @@ def main():
     parser.add_argument("--ledger", type=Path, required=True, help="저장소 밖의 배포판별 SQLite 이력")
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     commands = parser.add_subparsers(dest="action", required=True)
-    init = commands.add_parser("init", help="확인된 0.1.0 공급 이력으로 최초 한 번 생성")
-    init.add_argument("--previous", required=True)
+    init = commands.add_parser("init", help="확인된 공급 이력으로 최초 한 번 생성")
+    origin = init.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--previous")
+    origin.add_argument("--first-engine", help="표준 입력으로 받는 엔진 미발행 결정 원본의 SHA-256")
     init.add_argument("--previous-plugin", required=True)
     commands.add_parser("status")
     plugin = commands.add_parser("plugin-record")
@@ -236,7 +329,8 @@ def main():
     plugin.add_argument("--output", required=True, type=Path)
     approval = commands.add_parser("approve")
     approval.add_argument("--unit", choices=av.UNITS, required=True)
-    approval.add_argument("--previous-id", required=True)
+    approval.add_argument("--previous-id", help="해당 채널의 직전 공급 ID. 최초 엔진 승인만 생략")
+    approval.add_argument("--first-engine", help="공동 후보의 두 승인에 사용할 미발행 결정 SHA-256")
     approval.add_argument("--record", type=Path, required=True)
     approval.add_argument("--record-sha256", required=True)
     for name in ("begin", "uncertain", "not-delivered", "confirm"):
@@ -253,13 +347,16 @@ def main():
     inputs = args.ledger, args.repo
     try:
         if args.action == "init":
-            result = initialize(*inputs, args.previous, args.previous_plugin)
+            evidence = sys.stdin.buffer.read() if args.first_engine is not None else None
+            result = initialize(*inputs, args.previous, args.previous_plugin,
+                                first_engine=args.first_engine, evidence=evidence)
         elif args.action == "status":
             result = status(*inputs)
         elif args.action == "plugin-record":
             result = plugin_record(*inputs, args.commit, args.output)
         elif args.action == "approve":
-            result = approve(*inputs, args.unit, args.previous_id, args.record, args.record_sha256)
+            result = approve(*inputs, args.unit, args.previous_id, args.record, args.record_sha256,
+                             first_engine=args.first_engine)
         else:
             attempt = (*inputs, args.approval_id, args.attempt)
             if args.action == "begin":

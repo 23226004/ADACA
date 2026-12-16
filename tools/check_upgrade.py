@@ -126,6 +126,7 @@ def _heads(path, repo):
     if path and path.is_file():
         with supply_ledger.transaction(path, repo) as db:
             rows = supply_ledger.read(db)["delivered"]
+            require("engine" in rows, "미발행 엔진에는 기존 설치 갱신을 적용할 수 없습니다")
             return tuple(rows[u]["approval_id"] for u in artifacts.UNITS)
     if path:
         return tuple(_hash(path / (u + ".json")) if (path / (u + ".json")).exists() else None

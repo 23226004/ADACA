@@ -126,9 +126,9 @@ Update the marketplace and plugin in their original scope. Check the installed v
 
 엔진 버전은 `pyproject.toml`의 `project.version`, 플러그인 버전은 `.claude-plugin/plugin.json`의 `version` 한 곳에서 관리한다. `uv lock`으로 자체 패키지 항목을 맞춘다. 마켓 항목에 버전을 중복 선언하지 않는다. 검토한 체크아웃에서 `uv sync --locked --extra dev`로 개발 환경을 준비하고 활성화한다. Git, Claude Code, pip와 uv에 캐시된 PyYAML이 필요하다.
 
-릴리스 담당자는 **후보와 독립된 공급 기록**에서 승인된 직전 엔진·플러그인 커밋의 전체 SHA를 각각 확인해 `PREVIOUS`, `PREVIOUS_PLUGIN`에 설정한다. 첫 전환은 이 저장소가 공급한 기존 main 커밋이다. 두 채널이 같아도 각각 확인한다. 현재 후보의 `tools/release-baseline.json`에서 값을 복사하면 기록의 최신성을 검증할 수 없다.
+릴리스 담당자는 **후보와 독립된 공급 기록**에서 승인된 직전 엔진·플러그인 커밋의 전체 SHA를 각각 확인해 `PREVIOUS`, `PREVIOUS_PLUGIN`에 설정한다. 아래 갱신 예시는 두 채널 모두 공급된 경우에만 사용한다. 엔진을 처음 발행한다면 [최초 발행 절차](#first-engine)를 따른다. 두 채널이 같아도 각각 확인한다. 현재 후보의 `tools/release-baseline.json`에서 값을 복사하면 기록의 최신성을 검증할 수 없다.
 
-Use the engine version in `pyproject.toml` and the plugin version in `.claude-plugin/plugin.json`. Keep the lockfile synchronized. In the trusted checkout, activate the locked development environment with Git, Claude Code, pip and PyYAML cached by uv. Set `PREVIOUS` and `PREVIOUS_PLUGIN` to independently approved full commit IDs of the last engine and plugin supplies. For the first transition confirm the previously distributed main commit. Check both channels even if they match. The embedded receipt cannot establish freshness.
+Use the engine version in `pyproject.toml` and the plugin version in `.claude-plugin/plugin.json`. Keep the lockfile synchronized. In the trusted checkout, activate the locked development environment with Git, Claude Code, pip and PyYAML cached by uv. Set `PREVIOUS` and `PREVIOUS_PLUGIN` to independently approved full commit IDs of the last engine and plugin supplies. The upgrade examples require prior delivery on both channels. For an unpublished engine, follow the [first publication procedure](#first-engine). Check both channels even if they match. The embedded receipt cannot establish freshness.
 
 ```sh
 : "${PREVIOUS:?approved prior engine commit required}"
@@ -224,9 +224,9 @@ python -m tools.release_candidate --verify-original --commit "$PUBLISHED" \
 
 #### 채널 승인과 실제 공급 확인 / Channel approvals and delivery confirmation
 
-[승인 도구](tools/manage_supply.py)는 외부로 파일을 보내지 않는다. 배포판마다 저장소 밖의 전용 디렉터리에 하나의 SQLite 파일을 둔다. 승인 담당만 쓰고 후보 검증 환경에는 읽기 권한만 준다. `APPROVALS`는 이 파일의 절대경로다. 직전 공급을 별도로 확인한 무표기 0.1.0에서 한 번만 초기화한다. 이후에는 항상 같은 파일을 사용한다.
+[승인 도구](tools/manage_supply.py)는 외부로 파일을 보내지 않는다. 배포판마다 저장소 밖의 전용 디렉터리에 하나의 SQLite 파일을 둔다. 승인 담당만 쓰고 후보 검증 환경에는 읽기 권한만 준다. `APPROVALS`는 이 파일의 절대경로다. 두 채널에서 무표기 0.1.0의 직전 공급을 각각 확인한 경우에만 아래 명령으로 초기화한다. 이후에는 항상 같은 파일을 사용한다.
 
-The [operator tool](tools/manage_supply.py) never publishes files. Use a single SQLite file in a private directory per edition outside the checkout. Only the release operator writes to it. Give candidate verifiers read access. Set `APPROVALS` to its absolute path. Initialize once from independently confirmed unmarked 0.1.0 deliveries. Keep using the same authoritative file.
+The [operator tool](tools/manage_supply.py) never publishes files. Use a single SQLite file in a private directory per edition outside the checkout. Only the release operator writes to it. Give candidate verifiers read access. Set `APPROVALS` to its absolute path. Use this initialization only after independently confirming unmarked 0.1.0 deliveries on both channels. Keep using the same authoritative file.
 
 ```sh
 python -m tools.manage_supply --ledger "$APPROVALS" init \
@@ -262,6 +262,41 @@ Keep the same approval and attempt IDs for the actions below. Stop on lost respo
 | `confirm --artifacts "$OBSERVED_DIR"` | 발행처에서 가져온 소스·휠 해시 일치 시 엔진만 갱신 / Advance only the engine after both observed hashes match. |
 | `confirm --market-commit "$OBSERVED_SHA"` | 실제 마켓 커밋 일치 시 플러그인만 갱신 / Advance only the plugin after matching the observed commit. |
 | `not-delivered --reference "$EXTERNAL_AUDIT_ID"` | 담당자가 외부 미공급을 확인한 경우에만 근거를 남기고 새 시도 ID로 재개 / Operator attestation of confirmed absence permits a new attempt ID. A timeout is insufficient. |
+
+<a id="first-engine"></a>
+#### 기존 플러그인과 엔진 최초 발행 / First engine publication with an existing plugin
+
+기존 마켓 플러그인이 무표기 0.1.0이고 담당자가 **엔진 미발행을 확인**한 배포판에만 사용한다. 조회 결과가 비었거나 원장을 잃어버렸다면 중단하고 이력을 대조한다. 담당자가 권한과 조사 범위를 확인하고 저장소 밖에 결정 원본을 보존한다. `FIRST_ENGINE`은 독립적으로 확인한 원본 바이트의 SHA-256이다.
+
+Use this path only for a verified unmarked 0.1.0 plugin and an explicit finding that the engine has never shipped. Stop and reconcile missing or conflicting history, including a lost ledger. Check the reviewer's authority and the scope of the search. Keep the decision outside the checkout and independently verify its exact byte digest (`FIRST_ENGINE`).
+
+- `DECISION`은 UTF-8 JSON 파일이다. / `DECISION` is a UTF-8 JSON file.
+- 필수 문자열 / Required strings — `repository`, `edition`, `unit` (`engine`), `decision` (`unpublished`), `reviewer`, `reviewed_at` (시간대 포함 ISO 8601 / ISO 8601 with offset), `scope`.
+- `references`는 근거 식별자 문자열을 하나 이상 담는 배열이다. 중복 키나 다른 필드는 허용하지 않는다. / Include one or more nonempty evidence IDs in `references`. Duplicate keys and extra fields are rejected.
+
+```sh
+python -m tools.manage_supply --ledger "$APPROVALS" init \
+  --first-engine "$FIRST_ENGINE" --previous-plugin "$PREVIOUS_PLUGIN" < "$DECISION"
+python -m tools.manage_supply --ledger "$APPROVALS" status
+```
+
+`engine_start`는 초기 판단이다. 현재 공급은 `delivered`, 미확정 작업은 `pending`으로 확인한다. 초기에는 플러그인만 공급된 상태다. 그 ID를 `PREVIOUS_ID`로 고정한다. 후보의 `tools/release-baseline.json`에는 `repository`, `edition`, `"engine":{"state":"unpublished"}`와 직전 `plugin`의 `commit`·`version`·`format`·`sha256`만 넣는다. 결정 원본과 확인자 정보는 넣지 않는다.
+
+`engine_start` records the initial finding. Read `delivered` for current deliveries and `pending` for unfinished work. Pin the initial plugin's approval ID as `PREVIOUS_ID`. The candidate receipt contains only the repository, edition, explicit unpublished engine marker and the four prior plugin fields above. Keep reviewer details and evidence out of the package.
+
+```sh
+python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" \
+  --edition "$EDITION" --output "$OUTPUT" --supply-approvals "$APPROVALS" \
+  --first-engine "$FIRST_ENGINE" --previous-plugin "$PREVIOUS_PLUGIN"
+```
+
+1. 플러그인 승인 전에 같은 명령에 `--recheck`를 추가해 확인한다. 공동 `release.json`과 검토한 해시를 고정한다. 기존 `approve --unit plugin` 명령에서 `--previous-id`를 유지하고 `--first-engine "$FIRST_ENGINE"`을 추가한다.
+2. `begin`과 실제 마켓 커밋의 `confirm`이 끝나면 **같은 기록**으로 `approve --unit engine`을 요청한다. 이때만 `--previous-id`를 `--first-engine "$FIRST_ENGINE"`으로 대체한다.
+3. 엔진에 별도 `begin`을 사용한다. 발행처의 소스·휠·`SHA256SUMS`를 모두 대조한 `confirm`만 엔진 공급을 확정한다. 응답 유실 시 위 재시도 절차를 따른다. 이후에는 확인된 두 공급 ID를 사용한다.
+
+Before plugin approval, repeat the build command with `--recheck`. Pin the joint `release.json` and its reviewed hash. Add `--first-engine "$FIRST_ENGINE"` to the plugin approval and keep its previous ID. After a granted attempt and market confirmation, approve the engine using the **same record** and replace `--previous-id` with `--first-engine "$FIRST_ENGINE"`. Request a separate grant. Confirm the observed source archive, wheel and `SHA256SUMS` together. Apply the retry rules above on a lost response. Future approvals use the actual delivery IDs.
+
+이 절차는 승인 순서를 다룬다. 최초 엔진의 신규 설치·재설치와 원장 복원 검증을 마칠 때까지 실제 공급은 보류한다. / This procedure covers approvals. Hold publication until clean install, reinstall and ledger restoration have been verified.
 
 #### 파생판 생성과 재시도 / Preparing and retrying a derived edition
 

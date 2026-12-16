@@ -5,6 +5,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from autodocs.foundation import ManifestInvalid
@@ -29,6 +30,38 @@ def identifier(value) -> str:
     return hashlib.sha256(encode(value).encode()).hexdigest()
 
 
+def decision(raw: bytes, digest: str) -> dict:
+    """Check an independently pinned operator decision. An empty search is insufficient."""
+    require(isinstance(raw, bytes) and hashlib.sha256(raw).hexdigest() == digest,
+            "최초 엔진 미발행 근거 해시 불일치")
+    data = parse(raw, "engine_start")
+    fields = {"repository", "edition", "unit", "decision", "reviewer", "reviewed_at", "scope"}
+    require(data.keys() == fields | {"references"} and
+            all(isinstance(data[k], str) and data[k].strip() for k in fields) and
+            data["unit"] == "engine" and data["decision"] == "unpublished",
+            "최초 엔진 미발행 결정 필요")
+    refs = data["references"]
+    require(isinstance(refs, list) and refs and all(isinstance(ref, str) and ref.strip() for ref in refs),
+            "미발행 확인 자료 필요")
+    stamp = data["reviewed_at"]
+    try:
+        when = datetime.fromisoformat(stamp.removesuffix("Z") + ("+00:00" if stamp.endswith("Z") else ""))
+    except ValueError as exc:
+        raise ManifestInvalid("미발행 확인 시각 오류") from exc
+    require(when.tzinfo is not None, "미발행 확인 시각에 시간대 필요")
+    return data
+
+
+def _engine_start(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='engine_start'").fetchone():
+        return None
+    rows = db.execute("SELECT digest, evidence FROM engine_start").fetchall()
+    require(len(rows) == 1, "엔진 초기 결정 누락 또는 중복")
+    digest, raw = rows[0]
+    data = decision(raw, digest)
+    return digest, (data["repository"], data["edition"])
+
+
 def external(path: Path, repo: Path) -> None:
     require(not path.is_symlink() and not path.resolve().is_relative_to(repo.resolve()),
             "저장소 외부 승인 이력 필요")
@@ -50,10 +83,28 @@ def transaction(path: Path, repo: Path, *, write=False):
         raise ManifestInvalid(f"승인 이력 처리 실패: {exc}") from exc
 
 
+def _check_first(row, start, delivered, pending):
+    """Validate ordering during replay, not just when approving a new record."""
+    require(not pending and row.get("first_engine_sha256") == start[0], "최초 공급 근거 또는 순서 오류")
+    if not delivered:
+        require(row["unit"] == "plugin" and row["record_format"] == "legacy", "기존 플러그인 공급 필요")
+        return
+    plugin = delivered["plugin"]
+    require(row["record_format"] == "release.json", "최초 엔진 공동 공급 기록 필요")
+    if row["unit"] == "plugin":
+        require(plugin["record_format"] == "legacy", "공동 기록의 엔진 확인 대기")
+    else:
+        require(plugin["record_format"] == "release.json" and
+                row.get("plugin_approval_id") == plugin["approval_id"] and
+                all(row[k] == plugin[k] for k in ("record_sha256", "commit", "tree")),
+                "동일 기록의 플러그인 공급 확인 필요")
+
+
 def read(db: sqlite3.Connection) -> dict:
     """Replay immutable approvals and transitions in a single consistent snapshot."""
     approvals, delivered, pending, events = {}, {}, {}, []
-    identity = None
+    start = _engine_start(db)
+    identity = start[1] if start else None
     for stored in db.execute("SELECT approval_id, unit, seq, version, body FROM approvals"):
         row = parse(stored["body"].encode(), "approval")
         key = stored["approval_id"]
@@ -76,7 +127,13 @@ def read(db: sqlite3.Connection) -> dict:
             require(unit not in pending, "채널 중복 승인")
             require(row["previous_id"] == (head["approval_id"] if head else None)
                     and row["sequence"] == (head["sequence"] + 1 if head else 1), "승인 순서 오류")
-            require(state == ("approved" if head else "delivered") and not attempt, "첫 공급 상태 오류")
+            if start and "engine" not in delivered:
+                _check_first(row, start, delivered, pending)
+            else:
+                require("first_engine_sha256" not in row and "plugin_approval_id" not in row,
+                        "최초 엔진 근거 재사용 금지")
+            initial = head is None and not (start and unit == "engine")
+            require(state == ("delivered" if initial else "approved") and not attempt, "첫 공급 상태 오류")
             pending[unit] = row
         else:
             require(state in TRANSITIONS[row["state"]] and pending.get(unit) is row, "공급 상태 전이 오류")
@@ -89,9 +146,13 @@ def read(db: sqlite3.Connection) -> dict:
         if state == "delivered":
             delivered[unit] = pending.pop(unit)
         events.append(event)
-    require(set(delivered) == set(UNITS) and all("state" in row for row in approvals.values()),
+    require("plugin" in delivered and (start or "engine" in delivered) and
+            all("state" in row for row in approvals.values()),
             "채널별 공급 이력 누락")
-    return dict(delivered=delivered, pending=pending, approvals=approvals, events=events)
+    result = dict(delivered=delivered, pending=pending, approvals=approvals, events=events)
+    if start:
+        result["engine_start"] = dict(state="unpublished", evidence_sha256=start[0])
+    return result
 
 
 def original(db, path: Path, row: dict) -> bytes:
@@ -108,6 +169,7 @@ def snapshot(path: Path, repo: Path, folder: Path) -> dict:
     """Materialize only confirmed v2 records for the independent ADR-005 reader."""
     with transaction(path, repo) as db:
         heads = read(db)["delivered"]
+        require("engine" in heads, "미발행 엔진은 기존 공급 이력으로 내보낼 수 없습니다")
         (folder / "records").mkdir(parents=True)
         for unit, row in heads.items():
             if row["record_format"] == "legacy":

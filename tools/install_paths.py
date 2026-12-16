@@ -44,6 +44,7 @@ def origin(repo: Path, ledger: Path | None, unit: str, start: str, latest: str):
     require(ledger is not None and ledger.is_file(), "건너뛰기 갱신에 승인 이력 파일 필요")
     with supply_ledger.transaction(ledger, repo) as db:
         state = supply_ledger.read(db)
+        require(unit in state["delivered"], "미발행 채널에는 이전 설치 경로가 없습니다")
         head = state["delivered"][unit]
         require(head["commit"] == latest, f"{unit} 직전 공급 변경")
         matches = [row for row in state["approvals"].values() if row["unit"] == unit
