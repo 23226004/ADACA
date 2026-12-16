@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import zlib
 from pathlib import Path
@@ -198,7 +199,22 @@ def main() -> int:
     parser.add_argument("--wheel", type=Path)
     parser.add_argument("--sdist", type=Path)
     parser.add_argument("--upstream", type=Path)
+    parser.add_argument("--review-input", choices=["-"])
+    parser.add_argument("--candidate")
+    parser.add_argument("--supply-approvals", type=Path)
     args = parser.parse_args()
+    review = (args.upstream, args.review_input, args.candidate, args.supply_approvals)
+    if any(arg is not None for arg in review):
+        if not all(review) or len(args.roots) != 1 or args.wheel or args.sdist:
+            parser.error("AC-06: TARGET --upstream SOURCE --review-input - --candidate SHA --supply-approvals DB")
+        from tools.prepare_edition import prepare
+        try:
+            result = prepare(args.upstream, args.roots[0], args.supply_approvals,
+                             sys.stdin.buffer.read(), candidate=args.candidate)
+            print(f"PASS {result}")
+            return 0
+        except ARTIFACT_ERRORS as exc:
+            parser.exit(1, f"FAIL {exc}\n")
     if (args.wheel or args.sdist) and len(args.roots) != 1:
         parser.error("--wheel, --sdist는 한 배포판씩 검사하세요")
     failed = False
@@ -207,9 +223,6 @@ def main() -> int:
         checking = "preflight"
         try:
             ref, idx = _verify(root)
-            if args.upstream:
-                from tools.prepare_edition import compare
-                compare(args.upstream, root)
             if args.sdist:
                 checking = f"sdist {args.sdist}"
                 verify_sdist(root, args.sdist)
