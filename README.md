@@ -1,9 +1,34 @@
-# autodocs
+# ADACA
+
+**Align, Design, Act, Check, Analyze**
 
 ## 프로젝트 목적
 
-AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
-사람이 만든 표준(`standard/manifest.yaml`)을 단일 원천으로 두고, 신규 프로젝트는 표준대로 생성하고(`init`), 기존 프로젝트는 표준으로 옮기는 계획을 만들며(`adopt`), 작업 전후에 준수 여부를 판정한다(`audit` / `check`).
+`autodocs`는 AI 코딩 도구(Claude, Codex, Gemini)로 작업하는 모든 프로젝트가 **같은 구조·같은 문서·같은 절차**를 따르게 하는 엔진이다.
+[`standard/manifest.yaml`](standard/manifest.yaml)과 여기서 참조하는 [다섯 영역](standard/sections/)을 단일 원천으로 두고, 신규 프로젝트는 표준대로 생성하고(`init`), 기존 프로젝트는 표준으로 옮기는 계획을 만들며(`adopt`), 작업 전후에 준수 여부를 판정한다(`audit` / `check`).
+
+## 공통 작업 프로세스 / Common Engineering Workflow
+
+| ADACA | 단계 / Stage | 한국어 | English |
+|---|---|---|---|
+| **A** · Align | PLAN | 해결할 문제와 작업 범위, 수용 기준을 정한다. | Agree on the problem, scope, and acceptance criteria. |
+| **D** · Design | DESIGN | 작업에 맞는 원칙을 골라 책임, 동작, 검증 방법을 정한다. | Choose the applicable principles and define responsibilities, behavior, and how to verify the design. |
+| **A** · Act | DO | 설계를 구현하고 영향을 받는 문서를 갱신한다. | Implement the design and update affected documentation. |
+| **C** · Check | CHECK | 실제 결과를 수용 기준과 대조하고 근거를 남긴다. | Compare observed results with the acceptance criteria and record the evidence. |
+| **A** · Analyze | ANALYSIS | 결과의 원인과 영향을 살펴보고 완료할지 어느 단계로 돌아갈지 정한다. | Review causes and impact, then decide whether to close the work or revisit a stage. |
+
+단계별 완료 기준과 점검표 / Stage criteria and checklists · [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md)
+
+역할 대신 작업 조건을 고른다. 주문 취소를 재시도할 때 DESIGN에서는 관심사의 분리와 멱등성을 검토한다. CHECK에서는 요청 순서, 최종 주문 상태, 결제 원장의 환불 횟수를 확인한다. CLI 검사만 통과했다면 환불은 **미확인**이다.
+
+Choose conditions by task. For cancellation retries, review separation of concerns and idempotency in DESIGN. In CHECK, inspect the request trace, final order state and refund count in the payment ledger. A passing CLI check alone leaves the refund **unverified**.
+
+```bash
+autodocs workflow --tool codex --lang ko --stage DESIGN
+autodocs workflow --tool claude --lang en --context retry --stage CHECK --json
+```
+
+`--context`를 생략하면 해당 단계의 적용 조건과 점검 질문을 조회한다. `--stage`를 생략하면 다섯 단계를 모두 보여 준다. `--tool`은 해당 어댑터의 안내를 선택한다. 조회 중 모델이나 셸 동작을 실행하지 않는다. `--json`의 `references`는 선택한 버전의 `guide_root` 기준이다.
 
 ## 주요 기능
 
@@ -50,7 +75,7 @@ claude plugin install autodocs@adaca
 }
 ```
 
-업데이트는 `claude plugin marketplace update adaca && claude plugin update autodocs@adaca`. 새 버전을 배포할 때는 `plugin.json` 과 `marketplace.json` 의 `version` 을 올려야 기존 사용자에게 반영된다.
+업데이트는 `claude plugin marketplace update adaca && claude plugin update autodocs@adaca`.
 
 개발 중에는 설치 없이 로드한다:
 
@@ -66,10 +91,182 @@ sh install.sh --dev ~/projects/autodocs         # 로컬 체크아웃을 marketp
 그 뒤 `/std-init`(신규), `/std-adopt`(기존), `/std-audit`, `/std-check` 를 쓴다. 작업 절차는 `standard-workflow` 스킬이 안내한다.
 `docs/**/*.md` 를 쓰면 PostToolUse 훅이 그 문서의 형식 문제만 조언하고(차단 없음), 턴이 끝날 때 Stop 훅이 error 가 남아 있으면 세션당 한 번 알린다.
 
+### Codex에서 사용
+
+ADACA 프로젝트에서는 새 채팅을 열고 평소처럼 요청하면 프로젝트 컨텍스트를 통해 ADACA 작업 방식이 적용된다. [ADACA 기본 작업 방식](docs/context/project-context.md#adaca-기본-작업-방식)
+
+다른 프로젝트에서 사용할 때는 ADACA 체크아웃 루트에서 사용자 스킬 폴더에 연결한다. 이 스킬은 ADACA의 원칙과 점검 기준을 읽고, 채팅에서 연 프로젝트를 기준으로 작업한다. [스킬 원본](adapters/codex/adaca-workflow/SKILL.md) · [Codex 스킬 검색 경로](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-workflow"
+```
+
+새 채팅에서 `$adaca-workflow`를 선택하고 작업과 범위를 지정한다. 예를 들어 `$adaca-workflow 모바일 지도에서 선택한 위치 상세 화면을 검토해 주세요. PLAN과 DESIGN만 작성해 주세요.`로 시작할 수 있다.
+
+<!-- artifact-upgrade -->
+### 설치 갱신 / Upgrading an installation
+
+엔진과 Claude Code 플러그인의 다음 배포 후보는 각각 **0.2.0**이다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
+
+Update the marketplace and plugin in their original scope. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
+
+엔진 버전은 `pyproject.toml`의 `project.version`, 플러그인 버전은 `.claude-plugin/plugin.json`의 `version` 한 곳에서 관리한다. `uv lock`으로 자체 패키지 항목을 맞춘다. 마켓 항목에 버전을 중복 선언하지 않는다. 검토한 체크아웃에서 `uv sync --locked --extra dev`로 개발 환경을 준비하고 활성화한다. Git, Claude Code, pip와 uv에 캐시된 PyYAML이 필요하다.
+
+릴리스 담당자는 **후보와 독립된 공급 기록**에서 승인된 직전 엔진·플러그인 커밋의 전체 SHA를 각각 확인해 `PREVIOUS`, `PREVIOUS_PLUGIN`에 설정한다. 첫 전환은 이 저장소가 공급한 기존 main 커밋이다. 두 채널이 같아도 각각 확인한다. 현재 후보의 `tools/release-baseline.json`에서 값을 복사하면 기록의 최신성을 검증할 수 없다.
+
+Use the engine version in `pyproject.toml` and the plugin version in `.claude-plugin/plugin.json`. Keep the lockfile synchronized. In the trusted checkout, activate the locked development environment with Git, Claude Code, pip and PyYAML cached by uv. Set `PREVIOUS` and `PREVIOUS_PLUGIN` to independently approved full commit IDs of the last engine and plugin supplies. For the first transition confirm the previously distributed main commit. Check both channels even if they match. The embedded receipt cannot establish freshness.
+
+```sh
+: "${PREVIOUS:?approved prior engine commit required}"
+: "${PREVIOUS_PLUGIN:?approved prior plugin commit required}"
+python -m tools.artifact_versions . "$PREVIOUS" --plugin-ref "$PREVIOUS_PLUGIN"
+python -m tools.verify_release .
+python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN"
+python -m tools.check_upgrade --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --scope project
+```
+
+공급 이력이 바뀌면 첫 명령의 출력을 검토해 `tools/release-baseline.json`을 갱신하고 커밋한 후 검증한다. 이전 기록은 원본과 함께 보존한다. `--installer-python <절대경로>`를 반복하면 여러 Python에서 등록 대역을 사용해 설치 조건을 확인한다. 지원 인터프리터에는 PyYAML이 필요하다. 실제 플러그인 갱신 검사는 별도의 격리된 로컬 Git 마켓에서 실행한다.
+
+When supply history changes, review the generated receipt, update and commit `tools/release-baseline.json` before testing, and retain the original records. Repeat `--installer-python <absolute-path>` to exercise the shell installer using a registration stub. Supported interpreters need PyYAML. Real plugin upgrades use a separate local Git marketplace.
+
+<a id="installation-paths"></a>
+#### 설치 경로 확인 / Checking installed paths
+
+[설치 검사](tools/check_upgrade.py)는 격리된 설치에서 갱신 직후(`upgrade`), 한 번 더 갱신한 직후(`retry`), 별도 신규 설치(`fresh`)를 각각 후보와 대조한다. 경로별 누락·잔존·내용·실행 권한과 플러그인의 설치 설정을 확인한다. 휠은 설치된 패키지의 소유 경로도 확인한다. 삭제한 모듈이 남으면 승격을 멈춘다. 캐시를 지워 시험을 통과시키지 말고 변경된 단위의 버전을 올린 후보로 다시 검증한다.
+
+The [upgrade check](tools/check_upgrade.py) compares each upgrade, retry and fresh installation against the candidate. It checks missing or stale paths, contents, executable modes, plugin settings and wheel package ownership. If a deleted module remains, hold promotion. Preserve the cache evidence and retest a higher version of the affected unit.
+
+검증한 후보의 파일 선택 규칙이 있는 체크아웃에서 실행한다. 버전을 건너뛰는 경우에도 `PREVIOUS`와 `PREVIOUS_PLUGIN`은 최신 공급 커밋을 유지한다. 아래 선택 인수에는 동일한 [승인 원장](#supply-history)에서 해당 단위의 공급이 확인된 더 이른 커밋의 전체 SHA를 지정한다. 한쪽만 건너뛰면 다른 쪽의 `--from-*`은 생략한다. 사용자·프로젝트 범위를 모두 확인한다.
+
+Run in the trusted checkout containing the candidate selection rules. For a skip upgrade, keep both latest delivery references unchanged. Set each optional starting SHA to an earlier confirmed delivery in the same [ledger](#supply-history). Omit the corresponding `--from-*` for a unit starting at its latest delivery. Run both scopes.
+
+```sh
+COMMIT=$(git rev-parse --verify HEAD)
+for SCOPE in user project; do
+  python -m tools.check_upgrade --candidate "$COMMIT" --scope "$SCOPE" \
+    --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" \
+    --supply-approvals "$APPROVALS" --from-engine "$START_ENGINE" \
+    --from-plugin "$START_PLUGIN" || exit 1
+done
+```
+
+#### 배포 후보 만들기와 재검증 / Building and rechecking a release candidate
+
+아래 HEAD가 승인된 커밋인지 확인한다. 위의 두 설치 범위 검사도 같은 커밋으로 실행한다. 새 출력 경로를 사용한다.
+
+Confirm that HEAD is the approved commit. Use that same commit for both upgrade scopes and a new output directory.
+
+```sh
+REPOSITORY=https://github.com/23226004/ADACA
+EDITION=adaca
+COMMIT=$(git rev-parse --verify HEAD)
+OUTPUT="$PWD/dist/$EDITION-$COMMIT"
+python -m tools.release_candidate --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT"
+# 게시 직전에 같은 환경에서 실행 / Run again immediately before publication
+python -m tools.release_candidate --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN" --commit "$COMMIT" --repository "$REPOSITORY" --edition "$EDITION" --output "$OUTPUT" --recheck
+```
+
+승인한 Git 파일로 소스 배포본을 만들고 검증한 뒤 Git 없는 폴더에서 휠을 재빌드한다. 두 파일과 `release.json`, `SHA256SUMS`를 함께 보관한다. 재검증이 실패하면 게시를 중단한다. `python -m tools.verify_release . --sdist <sdist> --wheel <wheel>`은 작업 폴더와 대조하는 개발용 검사다. [배포 기준](docs/adr/ADR-003.md)
+
+The tool checks the source archive against selected Git blobs before rebuilding the wheel without Git. Keep both artifacts, `release.json` and `SHA256SUMS` together. Local `verify_release` compares against the working tree. Publication requires a successful pinned `--recheck`. Neither command publishes files. [Release policy](docs/adr/ADR-003.en.md)
+
+[ADR-004](docs/adr/ADR-004.md)의 v2 지문은 경로, Git 실행 모드, SHA-256과 설치 단위별 설정을 비교한다. 직전 공급 기록은 별도로 확인한다. 기본 검사는 두 채널을 대상으로 한다. 엔진만 공급할 때는 갱신·후보·재검증 명령에 `--channel engine`을 사용한다. 플러그인만 공급할 때는 `check_upgrade --channel plugin`으로 두 범위를 검증하고 기존 엔진 파일을 보존한다. 플러그인 검증만으로 새 엔진 파일을 만들지 않는다.
+
+같은 버전을 다시 발행하지 않는다. 공급 기록만 갱신했다면 기존 출력 폴더를 지정하고 `--recheck --original-record-sha256 <최초-release.json의-승인된-SHA256>`으로 원본을 확인한다. 구형 기록은 당시 계산법으로 먼저 검증한다. 같은 입력으로 재구성할 수 없으면 검증한 원본을 사용하거나 상위 버전으로 전환한다. 누락·불일치·미지원 형식이면 승격을 멈춘다.
+
+[ADR-004](docs/adr/ADR-004.en.md) defines v2 over paths, Git modes, SHA-256 and unit-specific settings. Check the receipt separately. Both channels are checked by default. For engine-only supply pass `--channel engine` to upgrade, candidate and recheck. For plugin-only supply use `check_upgrade --channel plugin` for both scopes and retain the released engine artifacts.
+
+Keep published files immutable. After a receipt-only refresh point to the original output and use `--recheck --original-record-sha256 <approved-original-release.json-hash>`. Verify legacy receipts with their historical algorithm. If inputs cannot be reconstructed, reuse a verified original or advance the version. Stop promotion for missing, mismatching or unsupported records.
+
+<a id="supply-history"></a>
+#### 과거 공급본 확인 / Verifying a previous delivery
+
+위 예시는 목록 도입 전 0.1.0에서 처음 전환할 때 사용한다. 직전 공급본이 v2이면 `tools.artifact_versions`, `tools.check_upgrade`, `tools.release_candidate`(후보 생성과 재검사), `tools.prepare_edition`에 `--supply-approvals "$APPROVALS"`를 추가한다. 승인 담당이 관리하는 저장소 밖의 최신 SQLite 이력 파일을 읽기 전용으로 연다. 아래 디렉터리 형식은 오프라인 대조에만 사용한다. 원본 기록이나 승인이 빠지면 작업을 중단한다.
+
+The commands above cover the initial transition from unmarked 0.1.0. For each v2 delivery, add `--supply-approvals "$APPROVALS"` to receipt generation, upgrade checks, candidate build and recheck, and edition preparation. Use the current SQLite ledger outside the input repositories in read-only mode. The directory format below is for offline comparisons only. Stop if evidence is missing.
+
+| 파일 / File | 승인 담당이 제공하는 값 / Required inputs |
+|---|---|
+| `engine.json`, `plugin.json` | 해당 v2 단위별 / Per v2 unit · `unit` (engine or plugin), `state` (delivered), `repository` (HTTPS), `edition`, `version`, `commit`, `tree`, `record_format` (release.json or plugin-release.json), `record_sha256`, `fingerprint` (format v2, sha256), `fields` |
+| `records/<record_sha256>.json` | 공급 당시 기록 원본 바이트 / Unmodified record bytes. Engine fields are `{}`. Plugin fields capture `version`, `requires-python` and `dependencies` from the original pyproject.toml. |
+
+보존한 최초 엔진 원본만 검증할 때는 아래 명령을 사용한다. `PUBLISHED`는 최초 커밋 전체 SHA, `ORIGINAL`은 네 파일을 보존한 폴더다. `APPROVED_SHA256`은 외부에서 승인한 최초 `release.json`의 해시다. 후보가 제공한 값으로 승인하지 않는다.
+
+For a read-only check without rebuilding, use the original full commit, the directory containing all four files and the independently approved hash of the original `release.json`. The operator verifies approval freshness and access controls. [ADR-005](docs/adr/ADR-005.md) · [English](docs/adr/ADR-005.en.md)
+
+`main`을 갱신하면 Claude Code 마켓에 반영된다. [승격 조건](docs/adr/ADR-005.md#5-최종-통합과-안정-채널-승격)에 따라 최종 커밋을 먼저 검증하고 채널별 승인을 확인한다. 중간 PR의 개별 병합은 피한다.
+
+Updating `main` exposes the plugin to Claude Code. Follow the [promotion conditions](docs/adr/ADR-005.en.md#5-final-integration-and-stable-promotion) to verify the final commit and check channel approvals before a single update.
+
+```sh
+python -m tools.release_candidate --verify-original --commit "$PUBLISHED" \
+  --repository "$REPOSITORY" --edition "$EDITION" --output "$ORIGINAL" \
+  --original-record-sha256 "$APPROVED_SHA256"
+```
+
+#### 채널 승인과 실제 공급 확인 / Channel approvals and delivery confirmation
+
+[승인 도구](tools/manage_supply.py)는 외부로 파일을 보내지 않는다. 배포판마다 저장소 밖의 전용 디렉터리에 하나의 SQLite 파일을 둔다. 승인 담당만 쓰고 후보 검증 환경에는 읽기 권한만 준다. `APPROVALS`는 이 파일의 절대경로다. 직전 공급을 별도로 확인한 무표기 0.1.0에서 한 번만 초기화한다. 이후에는 항상 같은 파일을 사용한다.
+
+The [operator tool](tools/manage_supply.py) never publishes files. Use a single SQLite file in a private directory per edition outside the checkout. Only the release operator writes to it. Give candidate verifiers read access. Set `APPROVALS` to its absolute path. Initialize once from independently confirmed unmarked 0.1.0 deliveries. Keep using the same authoritative file.
+
+```sh
+python -m tools.manage_supply --ledger "$APPROVALS" init \
+  --previous "$PREVIOUS" --previous-plugin "$PREVIOUS_PLUGIN"
+python -m tools.manage_supply --ledger "$APPROVALS" status
+```
+
+1. `status`의 `delivered`에서 대상 단위의 `approval_id`를 검증 전에 `PREVIOUS_ID`로 고정한다. `pending`은 공급을 확인하기 전까지 기준에 포함하지 않는다. 동시 공급도 엔진과 플러그인에 각각 승인한다.
+2. 엔진 또는 동시 공급은 검증한 네 파일 중 `release.json`을 사용한다. 플러그인 단독 공급은 아래 첫 명령으로 별도 기록을 만든다. 기록을 검토한 후 원본 파일과 독립적으로 확인한 해시를 `RECORD`와 `RECORD_SHA256`에 넣는다.
+3. `approve`가 반환한 `approval_id`와 실행별 고유한 `ATTEMPT`로 권한을 요청한다. `begin`의 종료 코드가 0이고 `granted`가 참일 때만 그 실행이 외부 공급을 한 번 시도한다. 중복 요청은 종료 코드 3이다.
+
+Capture the unit's delivered approval ID before verification. Pending entries never advance the baseline. Approve each unit independently, even for a joint delivery. Use the verified engine bundle's `release.json` or create a separate plugin record with the first command below. Verify the original hash independently. Use the returned approval ID and a unique attempt ID. Only exit code 0 with `granted=true` authorizes one external attempt. Replays exit with code 3.
+
+```sh
+# 플러그인 단독 공급에만 사용 / Only for a plugin-only delivery
+python -m tools.manage_supply --ledger "$APPROVALS" plugin-record \
+  --commit "$COMMIT" --output "$ARCHIVE/plugin-release.json"
+
+# UNIT=engine or UNIT=plugin
+python -m tools.manage_supply --ledger "$APPROVALS" approve --unit "$UNIT" \
+  --previous-id "$PREVIOUS_ID" --record "$RECORD" --record-sha256 "$RECORD_SHA256"
+python -m tools.manage_supply --ledger "$APPROVALS" begin \
+  --approval-id "$APPROVAL_ID" --attempt "$ATTEMPT"
+```
+
+이후 명령에도 같은 `--approval-id`와 `--attempt`를 사용한다. 응답 유실 시 재발행을 멈춘다. 아래 확인값은 실제 공급처에서 독립적으로 확보한다. 원본 기록을 별도로 보존한다. 이력에 저장한 기록이 손상되면 이력 파일 옆의 `records/<record_sha256>.json`을 같은 승인 해시로 검증한다.
+
+Keep the same approval and attempt IDs for the actions below. Stop on lost responses. Obtain observations from the actual destination. Retain independent originals. If the stored record is damaged, the reader checks the sibling `records/<record_sha256>.json` against the same approved digest.
+
+| 명령 / Action | 확인할 근거와 효과 / Evidence and result |
+|---|---|
+| `uncertain` | 응답 유실, 재공급 잠금 유지 / Lost response, keep the attempt blocked. |
+| `confirm --artifacts "$OBSERVED_DIR"` | 발행처에서 가져온 소스·휠 해시 일치 시 엔진만 갱신 / Advance only the engine after both observed hashes match. |
+| `confirm --market-commit "$OBSERVED_SHA"` | 실제 마켓 커밋 일치 시 플러그인만 갱신 / Advance only the plugin after matching the observed commit. |
+| `not-delivered --reference "$EXTERNAL_AUDIT_ID"` | 담당자가 외부 미공급을 확인한 경우에만 근거를 남기고 새 시도 ID로 재개 / Operator attestation of confirmed absence permits a new attempt ID. A timeout is insufficient. |
+
+#### 파생판 생성과 재시도 / Preparing and retrying a derived edition
+
+원본 체크아웃에서 `tools.prepare_edition`을 실행한다. 두 저장소와 승인 자료 밖에 있는 로컬 출력 경로를 지정한다. 검증이 끝나면 기존 경로를 교체하지 않는 이름 변경으로 한 번만 공개한다. 이 기능을 지원하지 않는 파일시스템에서는 중단한다.
+
+| 결과 / Result | 다음 행동 / Next action |
+|---|---|
+| `PASS created` | 검증된 새 결과를 사용한다. Use the new validated tree. |
+| `PASS reused` | 기존 결과를 그대로 사용한다. The existing tree matched a freshly validated candidate, including history, file contents and modes. |
+| 충돌 / Conflict | 기존 경로를 보존하고 입력을 확인한 뒤 새 경로를 지정한다. Preserve the existing result, review inputs and choose a new path. |
+| 중단·응답 유실 / Interrupted or response lost | 같은 입력과 최종 경로로 다시 실행한다. Retry with the same inputs and destination. |
+
+강제 종료 뒤 남은 `.autodocs-edition-*`는 최종 결과로 사용하지 않는다. 소유자와 실행 종료를 확인하기 전에는 정리하지 않는다.
+
+Run from the upstream checkout with a local destination outside both repositories and the approval store. Publication requires an atomic rename that cannot overwrite an existing path. Leave abandoned staging folders alone until their owner and termination are confirmed.
+
+<!-- /artifact-upgrade -->
+
 ### CLI 로 (플러그인 없이, CI 등)
 
 ```bash
-pip install git+https://github.com/23226004/ADACA.git                # 표준(standard/) 이 패키지에 동봉됨
+python -m pip install --upgrade .                                    # 이 체크아웃에서 설치
 autodocs --root /path/to/project check                                # PR 게이트: exit 1 이면 위반
 sh ~/projects/autodocs/bin/py.sh ~/projects/autodocs/bin/autodocs --root . audit   # 설치 없이 체크아웃에서
 pip install -e ".[dev]" && autodocs --root /path/to/project audit    # 개발 설치
@@ -77,11 +274,56 @@ autodocs --root /path/to/project init --name my-app --kind web --language python
 pytest
 ```
 
+이 저장소의 로컬 개발 환경은 `uv sync --locked --extra dev`로 준비할 수 있다. 준비한 뒤에는 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`를 사용할 수 있다.
+
+### 배포 파일 검증
+
+체크아웃 루트에서 실행한다. 휠은 엔진·표준·한영 가이드와 색인을 제공한다. Claude Code 플러그인과 Codex 스킬은 위 설치 절차를 사용한다. Gemini는 포인터만 지원한다.
+
+```bash
+python -m tools.verify_release .
+uv build
+python -m tools.verify_release . --wheel dist/autodocs-0.2.0-py3-none-any.whl --sdist dist/autodocs-0.2.0.tar.gz
+```
+
+`verify_release`와 휠·소스 배포본 빌드는 같은 사전 검사를 실행한다. 기본판과 `standard/versions/index.yaml`에 등록된 이전 판의 문서 템플릿을 모두 렌더링한다. 조건부·선택 문서도 포함한다. 필수 제목이나 포인터의 `$context_path`가 빠지면 오류에 표시된 판과 템플릿을 확인한다.
+
+이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 원본에서는 `python -m tools.build_standard_index versions/0.1.0`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
+
+파생판은 검증한 원본 체크아웃에서 별도 디렉터리에 만든다. `<edition>`에는 파생판 마켓플레이스 이름을 쓰고 `PREVIOUS`에는 **파생판 자체의 직전 공급 커밋**을 지정한다. 첫 전환 후 플러그인을 올릴 때는 `--plugin-version`으로 새 버전을 지정한다. 원본과 파생판의 기존 파일은 보존한다. 설치 자료가 가리키는 저장소와 실제 배포 대상을 게시 전에 확인한다.
+
+```bash
+python -m tools.prepare_edition ../downstream ../candidate --edition <edition> --previous-ref "$PREVIOUS"
+python -m tools.verify_release ../candidate --upstream .
+```
+
+파생판을 준비할 때는 기존 저장소의 README에 있는 설치 명령과 팀 설정을 유지하고, 현재 표준 표기와 복구 안내를 갱신한다. 배포판 이름은 Claude 마켓플레이스 이름과 일치해야 한다. 이전 판의 채택 근거는 해당 저장소의 마커·매니페스트·Git 이력에서 확인한다. 배포판과 지문이 없는 과거 자료는 원본 커밋에서 복구하고 다른 배포판의 색인을 복제하지 않는다.
+
+### 프로젝트가 채택한 표준으로 검사하기
+
+`init`과 `adopt`는 새 프로젝트 마커에 배포판(`standard_edition`), 버전(`standard_version`), SHA-256 지문(`standard_digest`)을 기록한다. 이후 `init`, `adopt`, `audit`, `check`, `workflow`와 훅은 마커가 지정한 표준을 사용한다. 이전 마커는 그대로 유지한다. 지문이 없는 마커는 최초 채택 당시의 파일 내용까지 확인할 수 없다.
+
+요청한 버전이 없거나 지문이 다르면 CLI가 종료 코드 2로 멈춘다. 해당 버전의 원본 묶음을 복원하거나 `manifest.yaml`을 포함한 원본 디렉터리를 지정해 다시 검사한다.
+
+```bash
+autodocs --standard /path/to/original/standard --root /path/to/project check --json
+```
+
+새 프로젝트는 표준 **0.2.0**을 사용한다. 원본 배포판에서는 PR #5의 0.1.0과 당시 한·영 가이드를 함께 제공한다. PR #4의 0.1.0은 지문이 달라 원본을 따로 지정해야 한다. 기존 마커는 자동 전환하지 않는다.
+
+- [D-07 복구와 수동 전환](standard/DECISIONS.md#복구와-수동-전환)에서 원본 확보, 복사본 검증과 되돌리기 절차를 확인할 수 있다.
+- [ADR-001 한국어](docs/adr/ADR-001.md) · [English](docs/adr/ADR-001.en.md)에 배포판별 지원 범위와 두 원본 지문을 기록했다. 엔진·휠·플러그인 버전은 독립적으로 관리한다.
+
 ## 문서 안내
 
 | 문서 | 경로 | 용도 |
 |---|---|---|
-| **표준 (SSOT)** | `standard/manifest.yaml` | 문서 종류·구조·계층·검사 규칙 선언 |
+| **표준 진입점** | [manifest.yaml](standard/manifest.yaml) | 표준 버전, 프로필, 스캔 정책, 영역별 파일 경로 |
+| 문서와 구조 | [docs](standard/sections/docs.yaml) · [structure](standard/sections/structure.yaml) | 문서별 경로·조건·제목과 프리셋별 계층 디렉터리 |
+| 검사와 작업 절차 | [compliance](standard/sections/compliance.yaml) · [workflow](standard/sections/workflow.yaml) | 상태·검사 기준과 작업 순서 |
+| 도구 연결 | [adapters](standard/sections/adapters.yaml) | 도구별 포인터와 제공 기능 |
+| 공통 작업 프로세스 초안 | [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md) | 다섯 단계의 판단 기준, 점검표, 문서 저장 규칙 |
+| UI·UX 디자인 원칙 | [한국어](docs/guides/ui-ux-design-principles.md) · [English](docs/guides/ui-ux-design-principles.en.md) | 디자인 원칙 지도와 단계별 점검 기준 |
 | 표준 결정 목록 | `standard/DECISIONS.md` | 확정/미확정 결정 항목 |
 | 문서 템플릿 | `standard/templates/` | init 이 생성하는 문서의 원본 |
 | Claude 플러그인 | `.claude-plugin/`, `commands/`, `skills/`, `hooks/`, `bin/` | 엔진 위의 얇은 어댑터. 규칙 본문 없음 |
@@ -92,7 +334,7 @@ pytest
 | 요구사항 | `docs/requirements/requirements.md` | 엔진이 만족해야 하는 요구 |
 | 변경 이력 | `CHANGELOG.md` | 버전별 변경 |
 
-이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.1.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
+이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.2.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
 
 ## 영감을 받은 곳 / Inspiration
 

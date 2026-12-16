@@ -109,3 +109,51 @@ def test_stop_silent_on_non_standard_project(tmp_path):
     (tmp_path / "a.py").write_text("", encoding="utf-8")
     code, out, _ = run_hook("stop.py", {"cwd": str(tmp_path), "session_id": "s"})
     assert code == 0 and out == ""
+
+
+def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypatch):
+    import shutil
+    from autodocs.platform import yaml_io
+
+    plugin = tmp_path / "plugin"
+    project = tmp_path / "project"
+    project.mkdir()
+    for folder in ("bin", "src", "standard", "hooks"):
+        shutil.copytree(REPO / folder, plugin / folder, ignore=shutil.ignore_patterns("versions"))
+    monkeypatch.setattr(sys.modules[__name__], "HOOKS", plugin / "hooks")
+    base = plugin / "standard"
+    entry = yaml_io.load(base / "manifest.yaml")
+    entry["standard"].pop("supported_versions", None)
+    entry["standard"]["version"] = "hooks-old"
+    yaml_io.dump(entry, base / "manifest.yaml")
+    compliance = base / "sections/compliance.yaml"
+    data = yaml_io.load(compliance)
+    data["marker"]["path"] = "config/pinned.yaml"
+    yaml_io.dump(data, compliance)
+    subprocess.run([sys.executable, str(plugin / "bin/autodocs"), "--root", str(project),
+                    "--standard", str(base), "init", "--name", "hp", "--language", "python", "--kind", "cli"],
+                   capture_output=True, check=True)
+    shutil.copytree(base, plugin / "original")
+    (plugin / "original").rename(base / "original")
+    edition = entry["standard"]["edition"]
+    yaml_io.dump({"versions": [{"edition": edition, "version": "hooks-old", "path": "original"}]},
+                 base / "versions/index.yaml")
+    entry["standard"]["version"] = "hooks-new"
+    yaml_io.dump(entry, base / "manifest.yaml")
+    docs = yaml_io.load(base / "sections/docs.yaml")
+    docs["types"]["project_context"]["path"] = "future.md"
+    yaml_io.dump(docs, base / "sections/docs.yaml")
+
+    payload = {"cwd": str(project / "src/hp/features"), "session_id": "pinned"}
+    env = {"CLAUDE_PLUGIN_DATA": str(tmp_path / "data"), "AUTODOCS_STANDARD_DIR": "/invalid"}
+    code, out, err = run_hook("session_start.py", payload, env)
+    assert code == 0 and not err and "state: compliant" in out
+    assert f"{edition} hooks-old" in out and "docs/context/project-context.md" in out and "future.md" not in out
+    (project / "README.md").unlink()
+    code, out, err = run_hook("stop.py", payload, env)
+    assert code == 0 and not err and "C01" in out
+    (base / "versions/index.yaml").unlink()
+    payload["tool_input"] = {"file_path": str(project / "docs/context/project-context.md")}
+    for hook in ("session_start.py", "post_write.py", "stop.py"):
+        code, out, err = run_hook(hook, payload, env)
+        assert code == 0 and not out and "hooks-old" in err and "--standard" in err

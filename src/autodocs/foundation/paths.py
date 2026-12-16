@@ -36,7 +36,11 @@ def safe_path(root: Path, rel: str) -> Path:
         return root
     target = root / PurePosixPath(key)
     try:
-        real = target.resolve()   # dangling 링크도 strict=False 로 최종 목적지를 계산
+        # Python 3.13부터 non-strict resolve는 순환 링크도 그대로 돌려줄 수 있다.
+        try:
+            real = target.resolve(strict=True)
+        except FileNotFoundError:
+            real = target.resolve(strict=False)  # 생성 예정 경로와 대상이 없는 링크
     except (RuntimeError, OSError) as e:   # 심링크 루프 등
         raise PathEscape(f"경로를 해석할 수 없음: {rel} ({e})") from e
     if real != root and root not in real.parents:

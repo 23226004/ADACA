@@ -1,26 +1,35 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0", "pyyaml>=6", "tomli>=2; python_version < '3.11'"]
 build-backend = "hatchling.build"
 
 [project]
 name = "autodocs"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI Harness Engineering Standard engine — init / adopt / audit / check"
 requires-python = ">=3.10"
 dependencies = ["pyyaml>=6"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "hatchling==1.33.0", "tomli>=2; python_version < '3.11'"]
 
 [project.scripts]
 autodocs = "autodocs.cli:main"
 
+# The hook supplies individual approved files for both targets.
+[tool.hatch.build.targets.sdist]
+exclude = ["**"]
+skip-excluded-dirs = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/autodocs"]
+# Editable installs need the source root even when release discovery is disabled.
+dev-mode-dirs = ["src"]
+exclude = ["**"]
+skip-excluded-dirs = true
 
-# 표준(SSOT)은 저장소 루트 standard/ 한 곳에만 둔다. 패키징 시에만 복사한다.
-[tool.hatch.build.targets.wheel.force-include]
-"standard" = "autodocs/standard"
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+[tool.hatch.build.targets.sdist.hooks.custom]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

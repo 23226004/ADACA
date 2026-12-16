@@ -1,6 +1,7 @@
 """L2 — 메타 검사 (C09 표준 버전 pin, C11 어댑터 파일은 포인터인가)."""
 from __future__ import annotations
 
+from autodocs.features import layout
 from autodocs.foundation import Context, Finding, Severity
 
 _H = "meta"
@@ -16,17 +17,17 @@ def standard_version_pinned(ctx: Context) -> list[Finding]:
     cur = ctx.manifest["standard"]["version"]
     if ctx.profile.standard_version != cur:
         return [_f(f"표준 버전 불일치: 프로젝트 {ctx.profile.standard_version} vs 현재 {cur}",
-                   ctx.manifest["compliance"]["marker"]["path"], "변경점을 검토한 뒤 standard_version 을 갱신")]
+                   layout.for_context(ctx).marker, "변경점을 검토한 뒤 standard_version 을 갱신")]
     return []
 
 
 def adapter_files_are_pointers(ctx: Context) -> list[Finding]:
-    ctx_path = ctx.manifest["docs"]["types"]["project_context"]["path"]
+    paths = layout.for_context(ctx)
+    ctx_path = paths.doc_paths["project_context"]
     max_lines = ctx.manifest["compliance"]["pointer_max_lines"]
     out = []
-    for name, ad in ctx.manifest.get("adapters", {}).items():
-        p = ad.get("pointer_file")
-        if not p or not ctx.snapshot.has_file(p):
+    for p in paths.pointers.values():
+        if not ctx.snapshot.has_file(p):
             continue
         text = ctx.snapshot.read(p)
         if ctx_path not in text:

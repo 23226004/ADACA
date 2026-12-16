@@ -4,32 +4,32 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from autodocs.features import layout
-from autodocs.foundation import Context, Finding, Severity, Snapshot, norm_rel
+from autodocs.foundation import Context, Diagnostic, Finding, Severity, Snapshot, norm_rel
 from autodocs.platform import imports
 
 _H = "structure"
 
 
-def _f(msg: str, path: str | None = None, hint: str | None = None, sev: Severity = Severity.ERROR) -> Finding:
-    return Finding(_H, sev, msg, path, hint)
+def _f(msg: str, path: str | None = None, hint: str | None = None) -> Finding:
+    return Finding(_H, Severity.ERROR, msg, path, hint)
 
 
 def required_dirs_present(ctx: Context) -> list[Finding]:
     """디렉터리 + 문서 타입이 아닌 필수 파일. 문서 타입 파일(README 등)은 C01 이 보고하므로 중복 제외."""
-    doc_paths = {layout.doc_path(s) for s in ctx.manifest["docs"]["types"].values()}
-    out = [_f(f"필수 디렉터리 없음: {d}/", d) for d in layout.required_dirs(ctx.manifest) if not ctx.snapshot.has_dir(d)]
-    out += [_f(f"필수 파일 없음: {p}", p) for p in layout.required_top_files(ctx.manifest)
-            if p not in doc_paths and not ctx.snapshot.has_file(p)]
+    paths = layout.for_context(ctx)
+    out = [_f(f"필수 디렉터리 없음: {d}/", d) for d in paths.required_dirs if not ctx.snapshot.has_dir(d)]
+    out += [_f(f"필수 파일 없음: {p}", p) for p in paths.required_files if not ctx.snapshot.has_file(p)]
     return out
 
 
 def layer_dirs_present(ctx: Context) -> list[Finding]:
-    dirs = layout.layer_dirs(ctx.manifest, ctx.profile)
+    paths = layout.for_context(ctx)
+    dirs = paths.layer_dirs
     out = [_f(f"계층 디렉터리 없음: {lid} → {d}/", d, "autodocs init 이 생성. 기존 코드는 adopt 계획에 따라 이동")
            for lid, d in dirs.items() if not ctx.snapshot.has_dir(d)]
     warn = layout.preset_warning(ctx.manifest, ctx.profile)
     if warn:
-        out.append(_f(warn, ctx.manifest["compliance"]["marker"]["path"], sev=Severity.WARNING))
+        out.append(Diagnostic(_H, Severity.WARNING, warn, paths.marker))
     return out
 
 
@@ -38,7 +38,7 @@ def dependency_direction(ctx: Context) -> list[Finding]:
 
     파일당 한 번 읽는다. 파싱 실패·미지원 언어는 INFO 로 남겨 조용히 통과시키지 않는다.
     """
-    dirs = layout.layer_dirs(ctx.manifest, ctx.profile)
+    dirs = layout.for_context(ctx).layer_dirs
     allowed = layout.allowed_edges(ctx.manifest)
     resolver = Resolver(ctx.snapshot, dirs, layout.preset_of(ctx.manifest, ctx.profile), ctx.manifest["scan"])
     languages = ctx.manifest["scan"]["source_ext"]
@@ -50,10 +50,10 @@ def dependency_direction(ctx: Context) -> list[Finding]:
         lang = languages.get(PurePosixPath(rel).suffix)
         scan = imports.extract(PurePosixPath(rel), ctx.snapshot.read(rel), lang)
         if scan.error == "unsupported":
-            out.append(_f(f"{lang}: import 해석 미지원 — 의존성 검사에서 제외됨", rel, sev=Severity.INFO))
+            out.append(Diagnostic(_H, Severity.INFO, f"{lang}: import 해석 미지원 — 의존성 검사에서 제외됨", rel))
             continue
         if scan.error:
-            out.append(_f(f"파싱 실패로 의존성 검사에서 제외됨: {scan.error}", rel, sev=Severity.INFO))
+            out.append(Diagnostic(_H, Severity.INFO, f"파싱 실패로 의존성 검사에서 제외됨: {scan.error}", rel))
             continue
         seen: set[str] = set()   # 파일당 목적지 계층별 1건 (같은 계층으로의 여러 import 는 첫 번째만 보고)
         for ref in scan.refs:

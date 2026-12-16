@@ -5,20 +5,22 @@
                                                --override 는 .standard/overrides.log 에 기록되며 AUTODOCS_STRICT=1 이면 금지
   autodocs init   --name X --kind web --language python [--api] [--db] [--preset generic] [--no-adapters]
   autodocs adopt  (init 과 동일 인자)            기존 프로젝트: 마커·문서 생성 + 계층 배치 계획서
+  autodocs workflow --tool codex|claude        단계별 원칙, 점검 질문과 근거 조회
 
 exit code: 0 통과 · 1 위반 있음 · 2 엔진/사용 오류 (잘못된 입력, 표준 없음, 예외)
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from autodocs.features import adopt, audit, init, layout, profile as profile_mod, report
+from autodocs.features import adopt, audit, init, layout, profile as profile_mod, project, report, workflow
 from autodocs.foundation import AutodocsError, safe_path
-from autodocs.platform import fs, standard
+from autodocs.platform import guides, standard
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -27,8 +29,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     try:
         args = _parser().parse_args(argv)
-        manifest = standard.load_manifest(standard.locate(args.standard))
-        return args.func(args, manifest)
+        entry = standard.read_entry(standard.locate(args.standard))
+        return args.func(args, project.load(entry, args.root))
     except AutodocsError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -58,16 +60,32 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--name", required=True)
         s.add_argument("--kind", required=True)
         s.add_argument("--language", required=True)
-        s.add_argument("--api", action="store_true", dest="has_api")
-        s.add_argument("--db", action="store_true", dest="has_database")
+        s.add_argument("--api", action="store_true", dest="has_api", default=argparse.SUPPRESS)
+        s.add_argument("--db", action="store_true", dest="has_database", default=argparse.SUPPRESS)
         s.add_argument("--preset", default=None, dest="layout_preset", help="기본: 언어별 default_for (Python=python-package)")
         s.add_argument("--no-adapters", action="store_true", help="CLAUDE.md 등 포인터 파일을 만들지 않음")
         s.set_defaults(func=fn)
+    s = sub.add_parser("workflow", help="단계별 원칙과 인계 근거 조회 (읽기 전용)")
+    s.add_argument("--tool", required=True, choices=("codex", "claude"))
+    s.add_argument("--lang", default="ko", choices=guides.LANGUAGES)
+    s.add_argument("--context", help="작업자가 선택한 검토 조건")
+    s.add_argument("--stage", choices=guides.STAGES)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=_cmd_workflow)
     return p
 
 
-def _cmd_audit(args, manifest: dict) -> int:
-    rep = audit.run(manifest, fs.require_dir(args.root, "--root"))
+def _cmd_workflow(args, target: project.Project) -> int:
+    if target.marker_error:
+        raise AutodocsError(target.marker_error)
+    view = workflow.describe(target.manifest, args.tool, args.lang, args.context, args.stage)
+    print(json.dumps(view, indent=2, ensure_ascii=False) if args.json else workflow.text(view))
+    return 0
+
+
+def _cmd_audit(args, target: project.Project) -> int:
+    manifest = target.manifest
+    rep = audit.execute(target)
     override = getattr(args, "override", None)
     print(report.json_str(rep, override=override) if args.json else report.text(rep, override=override))
     if not args.strict or rep.ok:
@@ -97,20 +115,20 @@ def _log_override(root: Path, log_rel: str, reason: str, rep) -> None:
 def _profile(args, manifest: dict):
     return profile_mod.from_dict(manifest, {
         "name": args.name, "kind": args.kind, "language": args.language,
-        "has_api": args.has_api, "has_database": args.has_database,
+        **{k: vars(args)[k] for k in ("has_api", "has_database") if k in vars(args)},
         "layout_preset": args.layout_preset or layout.default_preset(manifest, args.language),
         "standard_version": manifest["standard"]["version"],
     })
 
 
-def _cmd_init(args, manifest: dict) -> int:
-    res = init.run(manifest, fs.require_dir(args.root, "--root"), _profile(args, manifest), with_adapters=not args.no_adapters)
+def _cmd_init(args, target: project.Project) -> int:
+    res = init.execute(target, _profile(args, target.manifest), with_adapters=not args.no_adapters)
     _print_init(res)
     return 0
 
 
-def _cmd_adopt(args, manifest: dict) -> int:
-    res, plan = adopt.run(manifest, fs.require_dir(args.root, "--root"), _profile(args, manifest), with_adapters=not args.no_adapters)
+def _cmd_adopt(args, target: project.Project) -> int:
+    res, plan = adopt.execute(target, _profile(args, target.manifest), with_adapters=not args.no_adapters)
     _print_init(res)
     print(f"\n다음: {plan} 의 미분류 파일 표를 채운 뒤 이동을 실행하고 `autodocs check` 를 돌리세요.")
     return 0

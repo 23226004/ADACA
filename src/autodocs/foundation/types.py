@@ -38,6 +38,10 @@ class Finding:
     fix_hint: str | None = None
 
 
+class Diagnostic(Finding):
+    """검사에서 나온 분석 한계·사용 권고. 규칙 위반의 심각도를 적용하지 않는다."""
+
+
 @dataclass(frozen=True)
 class Snapshot:
     """파일 시스템을 정확히 한 번 스캔한 결과. 모든 check 는 이것만 본다 (O(n) 보장).
@@ -74,6 +78,15 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
+class StandardRef:
+    """한 번의 실행에서 실제로 선택한 배포판, 버전, SHA-256 지문."""
+
+    edition: str
+    version: str
+    digest: str
+
+
+@dataclass(frozen=True)
 class Profile:
     """`.standard/project.yaml` — 프로젝트가 스스로 선언한 프로필."""
 
@@ -88,6 +101,20 @@ class Profile:
 
 
 @dataclass(frozen=True)
+class ProjectLayout:
+    """표준과 프로젝트 선택값으로 확정한 프로젝트 루트 기준 경로."""
+
+    doc_paths: dict[str, str]
+    required_keys: tuple[str, ...]
+    optional_dirs: dict[str, str]
+    required_dirs: tuple[str, ...]
+    required_files: tuple[str, ...]
+    layer_dirs: dict[str, str]
+    pointers: dict[str, str]
+    marker: str
+
+
+@dataclass(frozen=True)
 class Context:
     """한 번의 명령 실행에 필요한 모든 입력. check 함수의 유일한 인자."""
 
@@ -95,6 +122,7 @@ class Context:
     snapshot: Snapshot
     profile: Profile | None
     check: dict | None = None      # 실행 중인 check 의 manifest 항목 (applies_to 등)
+    layout: ProjectLayout | None = None
 
 
 @dataclass(frozen=True)

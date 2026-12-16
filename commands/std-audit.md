@@ -10,6 +10,7 @@ allowed-tools: Bash(sh *), Bash(python3 *), Bash(python *), Read
 sh "${CLAUDE_PLUGIN_ROOT}/bin/py.sh" "${CLAUDE_PLUGIN_ROOT}/bin/autodocs" --root "$PWD" audit $ARGUMENTS
 ```
 
+- 종료 2이면 준수 판정이 없으므로 오류를 보여주고 멈춘다.
 - `new` 이면 `/std-init`, `legacy` 이면 `/std-adopt` 를 제안한다.
 - `partial` 이면 error 항목만 골라 어떤 파일을 만들거나 고쳐야 하는지 목록으로 정리한다. 고치기 전에 사용자에게 확인한다.
 - `compliant` 이면 아무것도 제안하지 않는다.

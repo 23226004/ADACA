@@ -1,24 +1,28 @@
-"""L2 — audit: 스캔 한 번 → 프로필 → 모든 check → 상태 판정."""
+"""L2 — audit: 표준·프로필 선택 → 스캔 한 번 → 모든 check → 상태 판정."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from autodocs.features import checks, profile as profile_mod, state
-from autodocs.foundation import AutodocsError, Context, Finding, Report, Severity
+from autodocs.features import checks, project, state
+from autodocs.foundation import Context, Finding, Report, Severity, State
 from autodocs.platform import fs
 
 
 def run(manifest: dict, root: Path) -> Report:
-    snap = fs.scan(root, manifest["scan"])
-    c00 = manifest["compliance"]["input_error_id"]
-    findings: list[Finding] = []
-    try:
-        prof = profile_mod.load(manifest, snap)
-    except AutodocsError as e:   # 잘못된 project.yaml 은 크래시가 아니라 finding
-        prof = None
-        findings.append(Finding(c00, Severity.ERROR, str(e), profile_mod.marker_rel(manifest)))
-    findings += [Finding(c00, Severity.ERROR, f"디렉터리를 읽을 수 없음: {d}", d) for d in snap.errors]
-    ctx = Context(manifest=manifest, snapshot=snap, profile=prof)
-    findings += checks.run_all(ctx)
-    st = state.judge(manifest, snap, findings)
-    return Report(state=st, findings=tuple(findings), next_action=manifest["compliance"]["states"][st.value]["next"])
+    return execute(project.load(manifest, root))
+
+
+def execute(target: project.Project) -> Report:
+    manifest = target.manifest
+    bound = checks.bind(manifest)
+    c = manifest["compliance"]
+    c00 = c["input_error_id"]
+    if target.marker_error:
+        problem = Finding(c00, Severity.ERROR, target.marker_error, c["marker"]["path"])
+        return Report(State.PARTIAL, (problem,), c["states"]["partial"]["next"])
+    snap = fs.scan(target.root, manifest["scan"])
+    findings = [Finding(c00, Severity.ERROR, f"디렉터리를 읽을 수 없음: {d}", d) for d in snap.errors]
+    ctx = Context(manifest=manifest, snapshot=snap, profile=target.profile)
+    findings += checks.run_all(ctx, bound)
+    st = state.judge(manifest, snap, findings, adopted=target.profile is not None)
+    return Report(state=st, findings=tuple(findings), next_action=c["states"][st.value]["next"])

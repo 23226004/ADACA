@@ -9,23 +9,30 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autodocs.features import init, layout
+from autodocs.features import checks, init, layout, project
 from autodocs.features.checks.structure import Resolver
 from autodocs.foundation import Profile, norm_rel
 from autodocs.platform import fs
 
+
 def run(manifest: dict, root: Path, profile: Profile, *, with_adapters: bool = True) -> tuple[init.InitResult, str]:
+    return execute(project.load(manifest, root), profile, with_adapters=with_adapters)
+
+
+def execute(target: project.Project, profile: Profile, *, with_adapters: bool) -> tuple[init.InitResult, str]:
+    manifest = target.manifest
+    checks.bind(manifest)
+    selected = target.for_write(profile)
     plan_rel = norm_rel(manifest["compliance"]["adopt_plan"])
-    snap_before = fs.scan(root, manifest["scan"])
-    res = init.run(manifest, root, profile, with_adapters=with_adapters, extra_files=(plan_rel,))
-    preset = layout.preset_of(manifest, profile)
-    resolver = Resolver(snap_before, layout.layer_dirs(manifest, profile), preset, manifest["scan"])
+    snap_before = fs.scan(target.root, manifest["scan"])
+    paths = layout.resolve(manifest, selected)
+    preset = layout.preset_of(manifest, selected)
+    resolver = Resolver(snap_before, paths.layer_dirs, preset, manifest["scan"])
     unclassified = sorted(f for f in snap_before.source_files
                           if resolver.layer_of_path(f) is None and not _outside_scope(manifest, preset, f))
-    if fs.write_text(root, plan_rel, _plan(manifest, profile, unclassified)):
-        res.created.append(plan_rel)
-    else:
-        res.skipped.append(plan_rel)
+    plan = _plan(manifest, selected, paths.layer_dirs, unclassified)
+    res = init.create_files(target, selected, paths, with_adapters=with_adapters,
+                            requested=profile, plan=(plan_rel, plan))
     return res, plan_rel
 
 
@@ -39,9 +46,8 @@ def _outside_scope(manifest: dict, preset: dict, rel: str) -> bool:
     return any(rel.startswith(d + "/") for d in excl)
 
 
-def _plan(manifest: dict, profile: Profile, unclassified: list[str]) -> str:
+def _plan(manifest: dict, profile: Profile, dirs: dict[str, str], unclassified: list[str]) -> str:
     layers = manifest["structure"]["layers"]
-    dirs = layout.layer_dirs(manifest, profile)
     guide = "\n".join(f"| {l['id']} | `{dirs[l['id']]}/` | {', '.join(l['role'])} |" for l in layers)
     files = "\n".join(f"| `{f}` |  |  |" for f in unclassified) or "| (없음) |  |  |"
     return f"""# PROP-000 표준 구조 도입 (adopt)
@@ -80,5 +86,5 @@ tests/, docs/, tools/ 와 프레임워크 진입점(entry_dirs) 아래 파일은
 
 ## 참고 자료
 
-- standard/manifest.yaml (structure.layers, dependency_rules)
+- standard/manifest.yaml에서 참조하는 구조 표준 (structure.layers, dependency_rules)
 """

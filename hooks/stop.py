@@ -10,7 +10,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from _common import emit, find_root, guarded, read_payload, run_audit, summarize
+from _common import emit, guarded, load_project, read_payload, run_audit, summarize
 
 
 def _marker(session_id: str) -> Path:
@@ -23,10 +23,10 @@ def main() -> None:
     payload = read_payload()
     if payload.get("stop_hook_active"):
         return
-    root = find_root(payload)
-    if not (root / ".standard" / "project.yaml").is_file():   # 표준 적용 프로젝트가 아니면 침묵
+    target = load_project(payload)
+    if target.profile is None and not target.marker_error:   # 표준 적용 프로젝트가 아니면 침묵
         return
-    _, report = run_audit(root)
+    report = run_audit(target)
     if report.ok:
         return
     marker = _marker(str(payload.get("session_id", "")))

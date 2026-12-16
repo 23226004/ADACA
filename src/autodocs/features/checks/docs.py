@@ -15,15 +15,14 @@ def _f(msg: str, path: str | None = None, hint: str | None = None) -> Finding:
     return Finding(_H, Severity.ERROR, msg, path, hint)
 
 
-_concrete_path = layout.doc_path
-
-
 def _present_docs(ctx: Context, requirement: str) -> list[Finding]:
     out = []
-    for key, spec in layout.required_docs(ctx.manifest, ctx.profile).items():
+    paths = layout.for_context(ctx)
+    for key in paths.required_keys:
+        spec = ctx.manifest["docs"]["types"][key]
         if spec.get("requirement") != requirement:
             continue
-        p = _concrete_path(spec)
+        p = paths.doc_paths[key]
         if p and not ctx.snapshot.has_file(p):
             out.append(_f(f"{spec['title']}({key}) 없음", p, f"autodocs init 또는 템플릿 {spec.get('template')} 로 생성"))
     return out
@@ -39,17 +38,19 @@ def conditional_docs_present(ctx: Context) -> list[Finding]:
 
 def doc_required_sections(ctx: Context) -> list[Finding]:
     out = []
-    for key, spec in ctx.manifest["docs"]["types"].items():
-        p = _concrete_path(spec)
-        if not p or not spec.get("sections") or not ctx.snapshot.has_file(p) or spec.get("format") == "openapi":
+    for key, p in layout.for_context(ctx).doc_paths.items():
+        spec = ctx.manifest["docs"]["types"][key]
+        if not spec.get("sections") or not ctx.snapshot.has_file(p) or spec.get("format") == "openapi":
             continue
-        text = ctx.snapshot.read(p)
-        depth = ctx.manifest["docs"]["section_heading_depth"]
-        headings = {_norm_heading(h) for h in re.findall(rf"^#{{1,{depth}}}\s+(.+?)\s*$", text, re.M)}
-        for sec in spec["sections"]:
-            if _norm_heading(sec) not in headings:
-                out.append(_f(f"{key}: 섹션 '{sec}' 없음", p, f"'## {sec}' 헤딩 추가"))
+        for sec in missing_sections(ctx.snapshot.read(p), spec, ctx.manifest["docs"]["section_heading_depth"]):
+            out.append(_f(f"{key}: 섹션 '{sec}' 없음", p, f"'## {sec}' 헤딩 추가"))
     return out
+
+
+def missing_sections(text: str, spec: dict, depth: int) -> list[str]:
+    """생성 전 템플릿 검사와 C06에서 같은 제목 규칙을 적용한다."""
+    headings = {_norm_heading(h) for h in re.findall(rf"^#{{1,{depth}}}[ \t]+(.+?)\s*$", text, re.M)}
+    return [sec for sec in spec.get("sections", []) if _norm_heading(sec) not in headings]
 
 
 _HEAD_NUM = re.compile(r"^(?:\d+[.)]|[IVX]+\.)\s*")
@@ -70,8 +71,9 @@ def _applies(ctx: Context) -> list[tuple[str, dict]]:
 
 def mermaid_block_present(ctx: Context) -> list[Finding]:
     out = []
+    paths = layout.for_context(ctx)
     for key, spec in _applies(ctx):
-        p = _concrete_path(spec)
+        p = paths.doc_paths.get(key)
         if not p or not ctx.snapshot.has_file(p):
             continue
         found = None
@@ -89,8 +91,9 @@ def mermaid_block_present(ctx: Context) -> list[Finding]:
 def openapi_valid(ctx: Context) -> list[Finding]:
     """외부 validator 없이 최소 구조만 본다: openapi 3.x, info, paths. Snapshot 캐시를 통해 읽는다."""
     out = []
+    paths = layout.for_context(ctx)
     for key, spec in _applies(ctx):
-        p = _concrete_path(spec)
+        p = paths.doc_paths.get(key)
         if spec.get("format") != "openapi" or not p or not ctx.snapshot.has_file(p):
             continue
         try:
@@ -111,10 +114,10 @@ def openapi_valid(ctx: Context) -> list[Finding]:
 
 
 def changelog_has_unreleased_or_latest(ctx: Context) -> list[Finding]:
-    spec = ctx.manifest["docs"]["types"].get("changelog")
-    if not spec or not ctx.snapshot.has_file(spec["path"]):
+    p = layout.for_context(ctx).doc_paths.get("changelog")
+    if not p or not ctx.snapshot.has_file(p):
         return []
-    text = ctx.snapshot.read(spec["path"])
+    text = ctx.snapshot.read(p)
     if not re.search(r"^## \[", text, re.M):
-        return [_f("changelog: '## [버전] - 날짜' 또는 '## [Unreleased]' 항목 없음", spec["path"])]
+        return [_f("changelog: '## [버전] - 날짜' 또는 '## [Unreleased]' 항목 없음", p)]
     return []

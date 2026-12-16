@@ -7,7 +7,7 @@ import os
 import stat
 from pathlib import Path
 
-from autodocs.foundation import AutodocsError, Snapshot, safe_path
+from autodocs.foundation import AutodocsError, ManifestInvalid, Snapshot, safe_path
 
 def require_dir(path: Path, what: str = "경로") -> Path:
     if not path.is_dir():
@@ -44,8 +44,11 @@ def _case_clash(path: Path) -> str | None:
     """대소문자 무시 FS(macOS/Windows) 대비: 이름만 다른 형제가 있으면 그 이름. (Readme.md vs README.md)"""
     if not path.parent.is_dir():
         return None
+    names = os.listdir(path.parent)
+    if path.name in names:
+        return None
     low = path.name.lower()
-    return next((n for n in os.listdir(path.parent) if n.lower() == low and n != path.name), None)
+    return next((n for n in names if n.lower() == low), None)
 
 
 def write_text(root: Path, rel: str, content: str) -> bool:
@@ -80,13 +83,32 @@ def ensure_dir(root: Path, rel: str, keep_file: str | None = None) -> bool:
 def preflight(root: Path, targets: list[tuple[str, str]]) -> None:
     """쓰기 전에 모든 (rel, kind) 를 먼저 검증한다. kind 는 'file' | 'dir'.
     경로 탈출이나 종류 불일치(파일 자리에 디렉터리 등)가 하나라도 있으면 아무것도 쓰지 않는다 (원자성)."""
+    planned = {}
     for rel, kind in targets:
         p = safe_path(root, rel)
+        # 상위 경로도 디렉터리로 예약한다. 새 파일끼리의 충돌은 디스크 검사만으로 알 수 없다.
+        for part in p.relative_to(root).parents:
+            if part != Path("."):
+                _reserve(planned, part.as_posix(), "dir")
+                parent = root / part
+                if parent.exists() and not parent.is_dir():
+                    raise AutodocsError(f"출력 상위 경로가 디렉터리가 아닙니다: {part}")
+                if clash := _case_clash(parent):
+                    raise AutodocsError(f"대소문자만 다른 상위 경로가 있습니다: {clash} (표준 이름: {part})")
+        _reserve(planned, p.relative_to(root).as_posix(), kind)
+        # 대소문자를 구분하지 않는 파일시스템에서는 다른 철자여도 exists()가 참이다.
+        if clash := _case_clash(p):
+            raise AutodocsError(f"대소문자만 다른 항목이 이미 있습니다: {clash} (표준 이름: {p.name})")
         if p.is_symlink():
             continue
         if kind == "dir" and p.exists() and not p.is_dir():
             raise AutodocsError(f"디렉터리 자리에 파일이 있습니다: {rel}")
         if kind == "file" and p.is_dir():
             raise AutodocsError(f"파일 자리에 디렉터리가 있습니다: {rel}")
-        if not p.exists() and (clash := _case_clash(p)):
-            raise AutodocsError(f"대소문자만 다른 항목이 이미 있습니다: {clash} (표준 이름: {p.name})")
+
+
+def _reserve(planned: dict, rel: str, kind: str) -> None:
+    previous = planned.get(rel.casefold())
+    if previous and (previous != (rel, kind) or kind == "file"):
+        raise ManifestInvalid(f"출력 경로 충돌: {previous[0]} ({previous[1]}) / {rel} ({kind})")
+    planned[rel.casefold()] = (rel, kind)

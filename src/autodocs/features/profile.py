@@ -2,24 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict, fields
-from pathlib import Path
 
-from autodocs.foundation import Profile, ProfileInvalid, Snapshot, norm_rel
-from autodocs.platform import fs, yaml_io
+from autodocs.foundation import Profile, ProfileInvalid, StandardRef
+from autodocs.platform import versions, yaml_io
 
 _KNOWN = {f.name for f in fields(Profile)} - {"extra"}
 _TYPES = {"string": str, "enum": str, "bool": bool}
 
 
-def marker_rel(manifest: dict) -> str:
-    return norm_rel(manifest["compliance"]["marker"]["path"])
-
-
-def load(manifest: dict, snapshot: Snapshot) -> Profile | None:
-    rel = marker_rel(manifest)
-    if not snapshot.has_file(rel):
-        return None
-    return from_dict(manifest, yaml_io.load(snapshot.root / rel))
+marker_rel = versions.marker_path
 
 
 def from_dict(manifest: dict, raw: dict) -> Profile:
@@ -44,17 +35,18 @@ def from_dict(manifest: dict, raw: dict) -> Profile:
     if data.get("layout_preset", "generic") not in presets:
         raise ProfileInvalid(f"project.yaml layout_preset={data.get('layout_preset')!r} 는 presets 에 없습니다 ({', '.join(presets)})")
     known = {k: v for k, v in data.items() if k in _KNOWN}
-    extra = {k: v for k, v in raw.items() if k not in _KNOWN}
+    # 확장 필드의 스키마 기본값도 조건 평가와 마커 저장에 사용한다.
+    extra = {k: v for k, v in (raw | data).items() if k not in _KNOWN and k not in ("standard_digest", "standard_edition")}
     return Profile(**known, extra=extra)
 
 
-def save(manifest: dict, root: Path, profile: Profile) -> tuple[str, bool]:
-    """마커 생성. 이미 있으면 절대 덮어쓰지 않는다 (init 재실행이 프로필을 바꾸면 안 된다). (rel, created)"""
+def pinned(data: dict, ref: StandardRef) -> dict:
+    """기존 프로필과 확장 필드를 유지하고 선택한 표준 식별 정보만 반영한다."""
+    return dict(data, standard_version=ref.version, standard_edition=ref.edition, standard_digest=ref.digest)
+
+
+def render(profile: Profile, ref: StandardRef) -> str:
+    """다른 출력물과 함께 쓰기 전에 직렬화를 마친다."""
     data = asdict(profile)
     data.update(data.pop("extra"))
-    rel = marker_rel(manifest)
-    path = fs.safe_path(root, rel)
-    if path.exists() or path.is_symlink():
-        return rel, False
-    yaml_io.dump(data, path)
-    return rel, True
+    return yaml_io.dumps(pinned(data, ref))

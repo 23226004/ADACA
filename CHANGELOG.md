@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [ADR-005](docs/adr/ADR-005.md)를 채택했다. 검증한 최종 커밋과 채널별 공급 승인·확인을 연결하고, 안정 채널 승격 전 복원 조건을 정했다.
+- [ADR-005](docs/adr/ADR-005.md)의 S4-05를 구현했다. 검증한 파생판만 한 번에 공개하고, 재시도와 동시 실행에서는 기존 결과가 완전히 일치할 때만 재사용한다.
+- [ADR-005](docs/adr/ADR-005.md)의 S4-04를 구현했다. 휠과 플러그인의 갱신·재시도·신규 설치에서 삭제된 경로의 잔존과 파일·실행 권한·설정 차이를 검사한다.
+- [ADR-005](docs/adr/ADR-005.md)의 S4-03을 구현했다. 채널별 승인과 실제 공급을 구분하고, 경합과 응답 유실 시 중복 시도를 차단한다.
+- [ADR-005](docs/adr/ADR-005.md)의 S4-01·02를 구현했다. 과거 v2 기록을 외부 승인값과 Git 원본에서 읽고, 보존한 발행 파일을 빌드 없이 재검증한다.
+- [ADR-004](docs/adr/ADR-004.md)에 따라 배포 입력과 설치 단위별 지문을 연결했다. 버전 재사용, 실행 모드, Python 설치 조건과 직전 공급 기록을 검증한다. 승인한 이전 커밋은 후보 밖에서 지정한다.
+
+- [ADR-003](docs/adr/ADR-003.md)에 따라 패키지에 넣을 파일을 제한했다. 승인한 Git 커밋에서 소스 배포본을 격리 빌드하고 검증한 뒤 휠을 재빌드한다. 게시 전 두 파일의 해시와 검증 기록을 다시 대조한다.
+- [ADR-002](docs/adr/ADR-002.md)에 따라 엔진과 Claude Code 플러그인을 0.2.0으로 올리고 마켓플레이스의 중복 버전을 제거했다. 직전 배포 기록을 기준으로 버전 재사용을 차단하고 기존 설치 갱신·재시도·신규 설치와 이전 프로젝트 복구를 검증한다. 기존 프로젝트의 표준은 그대로 유지한다.
+
 ### Added
 
 - Claude Code 플러그인 어댑터: `.claude-plugin/plugin.json`, `bin/autodocs` 런처, `/std-init` `/std-adopt` `/std-audit` `/std-check`, `standard-workflow` 스킬, SessionStart(audit 주입)·PostToolUse(docs 문서 조언)·Stop(세션당 1회 알림) 훅. hooks.json 계약 테스트와 훅 subprocess 테스트, 실세션 검증 증거(`tests/contract/live-run.json`)와 freshness 테스트 24건

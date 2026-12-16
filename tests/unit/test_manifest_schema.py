@@ -50,6 +50,23 @@ def test_conditional_without_when(manifest):
     assert "when" in _bad(manifest, lambda m: m["docs"]["types"]["api"].pop("when"))
 
 
+@pytest.mark.parametrize("expr", [True, None, "", "has_api", "project_profile.has_api != true",
+                                  "project_profile.has_api == 1", "project_profile.unknown == false"])
+def test_invalid_condition_is_rejected_without_a_project(manifest, expr):
+    msg = _bad(manifest, lambda m: m["docs"]["types"]["api"].update(when=expr))
+    assert "docs.types.api.when" in msg
+
+
+def test_optional_condition_field_needs_a_default(manifest):
+    msg = _bad(manifest, lambda m: m["project_profile"]["schema"]["has_api"].pop("default"))
+    assert "docs.types.api.when" in msg and "project_profile.schema.has_api" in msg
+
+
+@pytest.mark.parametrize("value", [None, {}, "C01", [None], [{"id": "C01", "name": []}]])
+def test_bad_check_list_is_a_manifest_error(manifest, value):
+    assert "compliance.checks" in _bad(manifest, lambda m: m["compliance"].update(checks=value))
+
+
 def test_duplicate_check_id(manifest):
     assert "중복" in _bad(manifest, lambda m: m["compliance"]["checks"].append(dict(m["compliance"]["checks"][0])))
 
