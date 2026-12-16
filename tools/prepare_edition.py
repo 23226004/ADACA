@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import shutil
+import signal
 from dataclasses import asdict
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from autodocs.features import profile
 from autodocs.foundation import safe_path
 from autodocs.platform import standard, versions, yaml_io
 from tools import artifact_versions as artifacts
-from tools import release_files
+from tools import atomic_output, release_files
 from tools.verify_release import ARTIFACT_ERRORS, read, readme_version, require, verify
 
 CORE_SKILL = "adaca-core-workflow"
@@ -27,7 +28,7 @@ def hashes(root: Path) -> dict:
               if name.startswith(tuple(folder + "/" for folder in COMMON))
               or (name in release_files.BUILD and name not in ("README.md", ".standard/project.yaml"))}
     for name in ("tools/release_candidate.py", "tools/check_upgrade.py", "tools/manage_supply.py",
-                 "tools/install_paths.py"):
+                 "tools/install_paths.py", "tools/prepare_edition.py", "tools/atomic_output.py"):
         common[name] = hashlib.sha256(release_files.regular(root, name).read_bytes()).hexdigest()
     return common
 
@@ -157,21 +158,36 @@ def prepare_installation(source: Path, downstream: Path, out: Path, prior: dict 
 def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
             previous_ref: str | None = None, plugin_version: str | None = None,
             previous_plugin_ref: str | None = None,
-            approvals: Path | None = None) -> None:
+            approvals: Path | None = None) -> str:
+    inputs = [source, downstream]
+    if approvals is not None:
+        inputs.append(approvals)
+    out = atomic_output.destination(out, inputs)
     verify(source)
     market = json.loads(read(downstream / ".claude-plugin/marketplace.json"))
     require(market["name"] == edition, "파생판 마켓플레이스 이름 불일치")
     repo = market["plugins"][0]["repository"].removeprefix("https://github.com/")
     content = expected(source, edition, repo)
-    for root in (source, downstream):
-        require(not out.resolve().is_relative_to(root.resolve()), "출력은 입력 저장소 밖에 지정하세요")
     require(previous_ref, "파생판의 직전 공급 커밋을 지정하세요")
     if approvals is not None:
         require(not approvals.resolve().is_relative_to(source.resolve()), "원본 저장소 외부 승인 디렉터리 필요")
     prior = artifacts.historical(downstream, previous_ref, previous_plugin_ref, approvals=approvals)
     require((prior["edition"], prior["repository"]) == (edition, market["plugins"][0]["repository"]),
             "파생판 직전 공급 이력 불일치")
-    out.mkdir(parents=True, exist_ok=False)
+
+    def build_and_validate(stage: Path) -> None:
+        _assemble(source, downstream, stage, content, prior, plugin_version)
+        verify(stage, files=release_files.inventory(stage))
+        compare(source, stage)
+        require(artifacts.receipt(stage) == prior, "파생판 공급 기록 불일치")
+        current = artifacts.historical(downstream, previous_ref, previous_plugin_ref, approvals=approvals)
+        require(current == prior, "생성 중 파생판 직전 공급 이력이 변경되었습니다")
+
+    return atomic_output.publish(out, build_and_validate)
+
+
+def _assemble(source: Path, downstream: Path, out: Path, content: dict[str, str],
+              prior: dict, plugin_version: str | None) -> None:
     # Only propagate approved common runtime files. Guides, adapters and
     # historical bundles are resolved again for the destination edition.
     for rel, path in release_files.source_files(source).items():
@@ -193,7 +209,7 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
         (out / rel).write_text(text, encoding="utf-8")
     readme = out / "README.md"
     info = yaml_io.load(out / "standard/manifest.yaml")["standard"]
-    readme.write_text(edition_readme(read(readme), edition, info["version"]), encoding="utf-8")
+    readme.write_text(edition_readme(read(readme), info["edition"], info["version"]), encoding="utf-8")
     # 파생판 고유의 설명과 호출 이름은 유지하고 공통 조회 절차만 연결한다.
     rel = f"adapters/codex/{CORE_SKILL}/SKILL.md"
     skill = read(downstream / rel)
@@ -213,8 +229,6 @@ def prepare(source: Path, downstream: Path, out: Path, edition: str, *,
     context.write_text(body.replace("# 프로젝트 컨텍스트 — autodocs", f"# 프로젝트 컨텍스트 — {name}", 1),
                        encoding="utf-8")
     write_candidate_marker(downstream, out)
-    verify(out, files=release_files.inventory(out))
-    compare(source, out)
 
 
 if __name__ == "__main__":
@@ -228,9 +242,17 @@ if __name__ == "__main__":
     parser.add_argument("--plugin-version", help="파생판이 별도로 올릴 플러그인 버전")
     parser.add_argument("--supply-approvals", type=Path, help="공급 이력 SQLite 파일 또는 오프라인 승인 디렉터리")
     args = parser.parse_args()
+
+    def cancel(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, cancel)
     try:
-        prepare(args.source, args.downstream, args.output, args.edition,
-                previous_ref=args.previous_ref, plugin_version=args.plugin_version,
-                previous_plugin_ref=args.previous_plugin_ref, approvals=args.supply_approvals)
+        status = prepare(args.source, args.downstream, args.output, args.edition,
+                         previous_ref=args.previous_ref, plugin_version=args.plugin_version,
+                         previous_plugin_ref=args.previous_plugin_ref, approvals=args.supply_approvals)
+        print(f"PASS {status} {args.output}")
+    except KeyboardInterrupt:
+        parser.exit(130, "CANCEL 파생판 생성 중단\n")
     except ARTIFACT_ERRORS as exc:
         parser.exit(1, f"FAIL {exc}\n")
