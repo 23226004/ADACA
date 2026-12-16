@@ -279,3 +279,84 @@ def test_first_candidate_recheck_rejects_changed_history(start, joint, monkeypat
     with pytest.raises(ManifestInvalid, match="공급 상태 변경"):
         rc.candidate(*args, **options)
     assert json.loads(file.read_bytes()) == record
+
+
+def test_first_install_uses_retained_wheel_and_revalidates_evidence(start, joint, monkeypatch, capsys):
+    from tools import check_upgrade as check
+
+    db, repo, plugin, raw = start
+    _, file, record = joint
+    monkeypatch.chdir(repo)
+    args = ["check_upgrade", "--first-engine", digest(raw), "--supply-approvals", str(db),
+            "--previous-plugin", plugin, "--candidate", record["commit"], "--scope", "both",
+            "--release-record", str(file)]
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(check, "_wheels", lambda *_: pytest.fail("unexpected previous wheel build"))
+    monkeypatch.setattr(check, "installer_trial", lambda *_: None)
+    monkeypatch.setattr(check, "_environment", lambda *_: "stable")
+    seen = []
+
+    def trial(work, wheels, marker, env, history, inventory, index, *, legacy_plugin):
+        retained, = wheels.values()
+        assert history == {"state": "unpublished"}
+        assert retained.parent == work and retained.read_bytes() == (file.parent / retained.name).read_bytes()
+        assert av.plugin_version(legacy_plugin) == "0.1.0"
+        seen.append("wheel")
+
+    monkeypatch.setattr(check, "wheel_trials", trial)
+    monkeypatch.setattr(check, "plugin_trials", lambda *a: seen.append(a[7]))
+    for bad in (["--from-engine", plugin], ["--previous", plugin], ["--channel", "engine"]):
+        monkeypatch.setattr(sys, "argv", args + bad)
+        with pytest.raises(SystemExit) as exc:
+            check.main()
+        assert exc.value.code == 2
+    monkeypatch.setattr(sys, "argv", args)
+    manifest = file.parent / "SHA256SUMS"
+    original = manifest.read_bytes()
+    manifest.write_bytes(b"bad")
+    with pytest.raises(ManifestInvalid, match="SHA256SUMS"):
+        check.main()
+    assert not seen
+    manifest.write_bytes(original)
+    check.main()
+    assert seen == ["wheel", "user", "project"]
+    assert "previous=unpublished upgrade=n/a" in capsys.readouterr().out
+    seen.clear()
+
+    def changed(*args):
+        seen.append(args[7])
+        approve(start, joint, "plugin")
+
+    monkeypatch.setattr(check, "plugin_trials", changed)
+    with pytest.raises(ManifestInvalid, match="공급 상태 변경"):
+        check.main()
+    assert seen == ["wheel", "user"]
+
+
+def test_restore_rejects_missing_decision_and_same_heads_with_stale_attempt(start, joint, tmp_path):
+    db, repo, _, _ = start
+    key = approve(start, joint, "plugin")["approval_id"]
+    stale = tmp_path / "stale.db"
+    stale.write_bytes(db.read_bytes())
+    assert ops.begin(db, repo, key, "request")["granted"]
+    ops.uncertain(db, repo, key, "request")
+    pin = cli(db, repo, "checkpoint")
+    assert pin["pending"]["plugin"]["state"] == "uncertain"
+    assert pin["delivered"] == ops.checkpoint(stale, repo)["delivered"]
+    check = ("verify-restore", "--state-sha256", pin["state_sha256"])
+    cli(stale, repo, *check, code=1)
+    restored = tmp_path / "restored.db"
+    with sqlite3.connect(db) as primary, sqlite3.connect(restored) as copy:
+        primary.backup(copy)
+    before = restored.read_bytes()
+    assert cli(restored, repo, *check) == pin
+    assert not ops.begin(restored, repo, key, "retry")["granted"]
+    assert before == restored.read_bytes()
+    for sql in ("DROP TABLE engine_start", "DROP TRIGGER block_events_UPDATE",
+                "DROP TRIGGER block_engine_start_INSERT"):
+        damaged = tmp_path / (sql.split()[-1] + ".db")
+        damaged.write_bytes(before)
+        with sqlite3.connect(damaged) as con:
+            con.execute(sql)
+        with pytest.raises(ManifestInvalid):
+            ops.checkpoint(damaged, repo, pin["state_sha256"])

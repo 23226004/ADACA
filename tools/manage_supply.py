@@ -112,6 +112,30 @@ def status(path, repo):
         return _state(db, repo)
 
 
+def checkpoint(path, repo, expected=None):
+    """Compare a restored copy to an independently retained logical snapshot."""
+    with ledger.transaction(path, repo) as db:
+        require([r[0] for r in db.execute("PRAGMA integrity_check")] == ["ok"] and
+                not db.execute("PRAGMA foreign_key_check").fetchone(), "원장 무결성 오류")
+        state = _state(db, repo)
+        for row in state["approvals"].values():
+            if row["record_format"] != "legacy":
+                ledger.original(db, path, row)
+        triggers = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+        protected = {f"block_{table}_{op}" for table in ("approvals", "events")
+                     for op in ("UPDATE", "DELETE")}
+        if "engine_start" in state:
+            protected.update(f"block_engine_start_{op}" for op in ("INSERT", "UPDATE", "DELETE"))
+        require(protected <= triggers.keys(), "원장 변경 방지 규칙 누락")
+        digest = ledger.identifier(dict(state=state, triggers=triggers))
+        require(expected is None or digest == expected, "복원 원장과 독립 보관한 최신 상태 불일치")
+        return dict(state_sha256=digest, events=len(state["events"]),
+                    delivered={k: v["approval_id"] for k, v in state["delivered"].items()},
+                    pending={k: {f: v[f] for f in ("approval_id", "attempt", "state")}
+                             for k, v in state["pending"].items()},
+                    engine_start=state.get("engine_start"))
+
+
 def plugin_record(path, repo, commit, output):
     """Create the separate, full inventory for a plugin-only candidate."""
     ledger.external(output, repo)
@@ -324,6 +348,9 @@ def main():
     origin.add_argument("--first-engine", help="표준 입력으로 받는 엔진 미발행 결정 원본의 SHA-256")
     init.add_argument("--previous-plugin", required=True)
     commands.add_parser("status")
+    commands.add_parser("checkpoint", help="보관할 승인·공급·시도 이력의 지문 확인")
+    restore = commands.add_parser("verify-restore", help="복원한 원장을 독립 보관한 최신 지문과 대조")
+    restore.add_argument("--state-sha256", required=True)
     plugin = commands.add_parser("plugin-record")
     plugin.add_argument("--commit", required=True)
     plugin.add_argument("--output", required=True, type=Path)
@@ -352,6 +379,8 @@ def main():
                                 first_engine=args.first_engine, evidence=evidence)
         elif args.action == "status":
             result = status(*inputs)
+        elif args.action in ("checkpoint", "verify-restore"):
+            result = checkpoint(*inputs, expected=getattr(args, "state_sha256", None))
         elif args.action == "plugin-record":
             result = plugin_record(*inputs, args.commit, args.output)
         elif args.action == "approve":

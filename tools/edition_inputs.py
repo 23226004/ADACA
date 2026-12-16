@@ -52,11 +52,17 @@ class Delivery:
 
 
 @dataclass(frozen=True)
+class Unpublished:
+    state: str
+    evidence_sha256: str
+
+
+@dataclass(frozen=True)
 class EditionInputs:
     source: Source
     target: Target
     goals: Goals
-    engine: Delivery
+    engine: Delivery | Unpublished
     plugin: Delivery
     review_sha256: str
 
@@ -75,7 +81,7 @@ def _group(cls, obj, where):
             require(value is None, f"{where}: 구형 원본 해시 오류")
             continue
         require(isinstance(value, str) and value, f"{where}.{name}: 문자열 필요")
-        if name in ("digest", "sha256", "approval_id", "record_sha256"):
+        if name in ("digest", "sha256", "approval_id", "record_sha256", "evidence_sha256"):
             require(re.fullmatch("[0-9a-f]{64}", value), f"{where}.{name}: SHA-256 필요")
         elif name in ("commit", "base_sha", "main_sha"):
             full_sha(value, f"{where}.{name}")
@@ -100,12 +106,20 @@ def parse(raw: bytes) -> EditionInputs:
     source = _group(Source, data["source"], "source")
     target = _group(Target, data["target"], "target")
     goals = _group(Goals, data["goals"], "goals")
-    prior = [_group(Delivery, data["prior"][u], "prior." + u) for u in av.UNITS]
+    raw_engine = data["prior"]["engine"]
+    first = isinstance(raw_engine, dict) and "state" in raw_engine
+    engine = _group(Unpublished if first else Delivery, raw_engine, "prior.engine")
+    plugin = _group(Delivery, data["prior"]["plugin"], "prior.plugin")
     require(source.edition == "adaca" and target.edition != source.edition and
             target.repository != source.repository, "review: 원본·대상 식별자 불일치")
     require(goals.channel in ("both", *av.UNITS), "review: channel 오류")
-    require(all(p.format in ("v1", "v2") for p in prior), "review: 직전 지문 형식 오류")
-    return EditionInputs(source, target, goals, *prior, hashlib.sha256(raw).hexdigest())
+    if first:
+        require(engine.state == "unpublished" and goals.channel == "both" and plugin.format == "v1",
+                "review: 최초 엔진은 기존 플러그인과 공동 검증 필요")
+    else:
+        require(engine.format in ("v1", "v2") and plugin.format in ("v1", "v2"),
+                "review: 직전 지문 형식 오류")
+    return EditionInputs(source, target, goals, engine, plugin, hashlib.sha256(raw).hexdigest())
 
 
 def _origin(repo, expected):
@@ -123,7 +137,8 @@ def check_refs(review: EditionInputs, source: Path, target: Path, candidate: str
     require(main == pin.main_sha, "review: origin/main 변경")
     if candidate is not None:
         full_sha(candidate, "candidate")
-        require(candidate not in (review.engine.commit, review.plugin.commit), "직전 공급 커밋 자기 참조")
+        require(all(candidate != row.commit for row in (review.engine, review.plugin)
+                    if isinstance(row, Delivery)), "직전 공급 커밋 자기 참조")
         for parent in (pin.base_sha, main):
             require(av._git(target, "merge-base", parent, candidate).decode().strip() == parent,
                     "review: 후보가 대상 기준 또는 main을 포함하지 않습니다")
@@ -131,6 +146,16 @@ def check_refs(review: EditionInputs, source: Path, target: Path, candidate: str
 
 def history(review: EditionInputs, repo: Path, approvals: Path):
     """Bind both IDs and originals to one read transaction, including legacy first deliveries."""
+    if isinstance(review.engine, Unpublished):
+        pin = review.plugin
+        receipt, rows = av.first_baseline(repo, pin.commit, approvals, review.engine.evidence_sha256,
+                                          plugin_id=pin.approval_id)
+        require(receipt == dict(repository=review.target.repository, edition=review.target.edition,
+                                engine={"state": "unpublished"},
+                                plugin=dict(commit=pin.commit, version=pin.version,
+                                            format=pin.format, sha256=pin.sha256)),
+                "review: 최초 엔진 또는 직전 플러그인 불일치")
+        return receipt, rows
     with TemporaryDirectory() as tmp:
         export = Path(tmp) / "confirmed"
         heads = supply_ledger.snapshot(approvals, repo, export)

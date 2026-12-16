@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 from autodocs.platform import yaml_io
 from tools import artifact_versions as artifacts
-from tools import install_paths, release_files, supply_history, supply_ledger
+from tools import install_paths, release_candidate, release_files, supply_history, supply_ledger
 from tools.verify_release import ARTIFACT_ERRORS, require, verify
 
 
@@ -143,13 +143,27 @@ def _wheels(tmp, old, new, env):
     return wheels
 
 
-def wheel_trials(tmp, wheels, expected, env, history, inventory, guide_index):
-    old, new = wheels
-    before_plan = install_paths.previous_wheel(old, wheels[old], history)
+def wheel_trials(tmp, wheels, expected, env, history, inventory, guide_index, *, legacy_plugin=None):
+    first = legacy_plugin is not None
+    if first:
+        new, = wheels
+        old = None
+    else:
+        old, new = wheels
+        before_plan = install_paths.previous_wheel(old, wheels[old], history)
     current = install_paths.wheel_plan(new, wheels[new], files=inventory, index=guide_index)
-    plan = install_paths.after_update(before_plan, current)
+    plan = current if first else install_paths.after_update(before_plan, current)
     results, failures = [], []
-    for mode in ("upgrade", "fresh"):
+    legacy = tmp / "legacy"
+
+    def legacy_fixture(*command):
+        legacy.mkdir()
+        run(*command, "init", "--name", "legacy", "--kind", "cli", "--language", "python", cwd=legacy, env=env)
+        return files(legacy)
+
+    if first:
+        before = legacy_fixture(sys.executable, legacy_plugin / "bin/autodocs")
+    for mode in ("initial" if first else "upgrade", "fresh"):
         venv = tmp / mode
         run(sys.executable, "-m", "venv", venv, cwd=tmp, env=env)
         scripts = venv / ("Scripts" if os.name == "nt" else "bin")
@@ -159,25 +173,24 @@ def wheel_trials(tmp, wheels, expected, env, history, inventory, guide_index):
         site = Path(run(py, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))",
                         cwd=tmp, env=env)).resolve()
         require(site.is_relative_to(venv.resolve()), "격리 휠 설치 경로 불일치")
-        legacy = tmp / "legacy"
-        for index, src in enumerate((old, new, new) if mode == "upgrade" else (new,)):
-            run(py, "-m", "pip", "install", "--no-index", "--no-deps", "--upgrade", wheels[src], cwd=tmp, env=env)
+        steps = {"initial": ((new, "initial"), (new, "reinstall")), "fresh": ((new, "fresh"),),
+                 "upgrade": ((old, "previous"), (new, "upgrade"), (new, "retry"))}
+        for src, stage in steps[mode]:
+            flag = "--force-reinstall" if stage == "reinstall" else "--upgrade"
+            run(py, "-m", "pip", "install", "--no-index", "--no-deps", flag, wheels[src], cwd=tmp, env=env)
             if src == old:
                 require(check_paths(site, before_plan, "wheel", "previous", failures), " / ".join(failures))
             else:
-                stage = "fresh" if mode == "fresh" else ("upgrade" if index == 1 else "retry")
                 if not check_paths(site, plan, "wheel", stage, failures):
                     continue
             version = run(py, "-c", "import autodocs; print(autodocs.__version__)", cwd=tmp, env=env)
             require(version == artifacts.engine_version(src), f"{mode}: 설치된 엔진 {version} 불일치")
             if src == old:
-                legacy.mkdir()
-                run(cli, "init", "--name", "legacy", "--kind", "cli", "--language", "python", cwd=legacy, env=env)
-                before = files(legacy)
+                before = legacy_fixture(cli)
             else:
-                results.append(probe([cli], "codex", expected, tmp / f"{mode}-{index}", env))
-                if mode == "upgrade":
-                    report = json.loads(run(cli, "--standard", old / "standard", "check", "--json",
+                results.append(probe([cli], "codex", expected, tmp / ("probe-" + stage), env))
+                if mode != "fresh":
+                    report = json.loads(run(cli, "--standard", (legacy_plugin or old) / "standard", "check", "--json",
                                             cwd=legacy, env=env))
                     require(report["state"] == "compliant" and report["ok"], "이전 표준 복구 실패")
                     require(files(legacy) == before, "이전 프로젝트 복구 중 파일 변경")
@@ -279,7 +292,9 @@ def _scopes(scope, channel, *, preflight, wheel, plugin, environment):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--previous", required=True, help="직전 배포 커밋 또는 태그")
+    origin = parser.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--previous", help="직전 배포 커밋 또는 태그")
+    origin.add_argument("--first-engine", help="미발행 결정의 SHA-256. 보관 휠로 최초 설치와 재설치 확인")
     parser.add_argument("--previous-plugin", help="플러그인의 직전 커밋이 다르면 별도로 지정")
     parser.add_argument("--channel", choices=("both", "engine", "plugin"), default="both")
     parser.add_argument("--installer-python", type=Path, action="append", help="설치 하한을 확인할 인터프리터 (반복 가능)")
@@ -290,6 +305,10 @@ def main():
     parser.add_argument("--from-engine", help="건너뛰기 갱신의 공급 확인된 이전 엔진 SHA")
     parser.add_argument("--from-plugin", help="건너뛰기 갱신의 공급 확인된 이전 플러그인 SHA")
     args = parser.parse_args()
+    first = args.first_engine is not None
+    if first and (args.channel != "both" or not args.previous_plugin or args.from_engine is not None
+                  or not args.release_record or not args.supply_approvals):
+        parser.error("--first-engine requires a joint record, ledger and previous plugin, without --from-engine")
     if (args.from_engine and args.channel == "plugin") or (args.from_plugin and args.channel == "engine"):
         parser.error("출발 커밋은 검사하는 채널에만 지정하세요")
     if args.channel == "plugin" and args.release_record:
@@ -301,18 +320,21 @@ def main():
     with TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir).resolve()
         old, new = tmp / "old", tmp / "new"
-        previous = artifacts.export_commit(repo, args.previous, old)
+        previous = None if first else artifacts.export_commit(repo, args.previous, old)
         candidate = artifacts.export_commit(repo, args.candidate, new)
         plugin_old, plugin_commit = old, previous
         if args.previous_plugin is not None:
             plugin_old = tmp / "plugin-old"
             plugin_commit = artifacts.export_commit(repo, args.previous_plugin, plugin_old)
+        if first:
+            require(plugin_commit == args.previous_plugin, "직전 플러그인 전체 SHA 필요")
         prior = artifacts.receipt(new)
         latest = previous, plugin_commit
-        approvals = _heads(args.supply_approvals, repo)
+        approvals = None if first else _heads(args.supply_approvals, repo)
 
         def trusted():
-            return artifacts.trusted_history(repo, prior, candidate, *latest, approvals=args.supply_approvals)
+            return artifacts.trusted_history(repo, prior, candidate, *latest, approvals=args.supply_approvals,
+                                             first_engine=args.first_engine)
 
         original = trusted()
         history = original.copy()
@@ -333,20 +355,30 @@ def main():
         interpreters = args.installer_python or [Path(sys.executable)]
         if args.channel == "engine":
             env["AUTODOCS_ENGINE_ONLY"] = "1"
-        record = _release_wheel(args.release_record, repo, candidate, new, inventory, args.channel)
+
+        def release():
+            result = _release_wheel(args.release_record, repo, candidate, new, inventory, args.channel)
+            if first:
+                path = args.release_record
+                require(path.name == "release.json", "최초 발행 기록 파일명 불일치")
+                release_candidate.verify_artifacts(path.parent, supply_history.parse(path.read_bytes(), path.name))
+            return result
+
+        record = release()
         wheels = None
         digests = None
 
         def recheck():
             for ref, pinned in ((args.candidate, candidate), (args.previous, latest[0]),
                                 (args.previous_plugin or args.previous, latest[1])):
+                if ref is None:
+                    continue
                 current = artifacts._git(repo, "rev-parse", "--verify", "--end-of-options",
                                          ref + "^{commit}").decode().strip()
                 require(current == pinned, "설치 검사 중 Git 참조 변경")
-            require(_heads(args.supply_approvals, repo) == approvals and trusted() == original,
+            require((first or _heads(args.supply_approvals, repo) == approvals) and trusted() == original,
                     "설치 검사 중 직전 공급 변경")
-            require(record == _release_wheel(args.release_record, repo, candidate, new, inventory, args.channel),
-                    "설치 검사 중 release.json 변경")
+            require(record == release(), "설치 검사 중 release.json 변경")
             if wheels:
                 require(tuple(_hash(p) for p in wheels.values()) == digests, "설치 검사 중 휠 해시 변경")
             for unit, start, head in zip(artifacts.UNITS, (args.from_engine, args.from_plugin), latest):
@@ -367,6 +399,17 @@ def main():
             nonlocal wheels, digests
             work = tmp / scope / "engine"
             work.mkdir()
+            if first:
+                name = f"autodocs-{artifacts.engine_version(new)}-py3-none-any.whl"
+                retained = release_files.regular(args.release_record.parent, name)
+                wheels = {new: shutil.copyfile(retained, work / name)}
+                digests = (_hash(wheels[new]),)
+                require(record[1] == digests[0], "release.json: 보관 휠 변경")
+                wheel_trials(work, wheels, marker, env, history["engine"], inventory, index,
+                             legacy_plugin=plugin_old)
+                print(f"PASS wheels previous=unpublished upgrade=n/a candidate={digests[0]} "
+                      f"record={record[0]} legacy-project=preserved")
+                return
             wheels = _wheels(work, old, new, env)
             digests = tuple(_hash(p) for p in wheels.values())
             require(record is None or record[1] == digests[1], "release.json: 설치 휠 해시 불일치")
@@ -381,8 +424,9 @@ def main():
         _scopes(args.scope, args.channel, preflight=preflight, wheel=wheel, plugin=plugin,
                 environment=lambda: _environment(env, interpreters))
         recheck()
-        print(f"PASS {marker['standard_edition']} {previous}/{plugin_commit} -> {candidate} "
-              f"scope={args.scope} channel={args.channel} upgrade/retry/fresh")
+        detail = "initial/reinstall/fresh plugin=upgrade/retry/fresh" if first else "upgrade/retry/fresh"
+        print(f"PASS {marker['standard_edition']} {previous or 'unpublished'}/{plugin_commit} -> {candidate} "
+              f"scope={args.scope} channel={args.channel} {detail}")
 
 
 if __name__ == "__main__":

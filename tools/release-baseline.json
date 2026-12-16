@@ -1,13 +1,13 @@
 {
   "edition": "adaca",
   "repository": "https://github.com/23226004/ADACA",
-  "commit": "5fb04b2f57d2f60fa72c1272afb4925e34cf1b45",
   "engine": {
-    "version": "0.1.0",
-    "sha256": "6bcda7b60e43efdede887916c038d8c2607e6319ac628bca6bd7f6db4826c81f"
+    "state": "unpublished"
   },
   "plugin": {
     "version": "0.1.0",
-    "sha256": "17b51c0456353bce10faf2833b7f3ca439cf3f50bdb945a9e84d6ef8622ae1ff"
+    "sha256": "17b51c0456353bce10faf2833b7f3ca439cf3f50bdb945a9e84d6ef8622ae1ff",
+    "commit": "5fb04b2f57d2f60fa72c1272afb4925e34cf1b45",
+    "format": "v1"
   }
 }

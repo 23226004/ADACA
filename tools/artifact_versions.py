@@ -312,31 +312,38 @@ def _difference(before, after) -> str:
     return ", ".join(changed)
 
 
-def _first_history(repo, prior, candidate, plugin, approvals, digest):
+def first_baseline(repo, plugin, approvals, digest, *, plugin_id=None):
+    """Read one consistent decision and confirmed legacy plugin, excluding private evidence."""
     require = supply_history.require
     require(approvals is not None and approvals.is_file(), "최초 엔진은 외부 SQLite 승인 이력 필요")
-    require(isinstance(plugin, str) and re.fullmatch("[0-9a-f]{40}", plugin) and plugin != candidate,
+    require(isinstance(plugin, str) and re.fullmatch("[0-9a-f]{40}", plugin),
             "직전 플러그인 전체 SHA 필요")
     with supply_ledger.transaction(approvals, repo) as db:
         state = supply_ledger.read(db)
         require("engine" not in state["delivered"] and not state["pending"] and
                 state["engine_start"]["evidence_sha256"] == digest, "최초 엔진 근거 또는 공급 상태 변경")
         head = state["delivered"]["plugin"]
-        require(head["record_format"] == "legacy" and head["commit"] == plugin,
+        require(head["record_format"] == "legacy" and head["commit"] == plugin and
+                (plugin_id is None or head["approval_id"] == plugin_id),
                 "직전 플러그인 공급 변경")
-    actual = _unit(historical(repo, plugin), "plugin")
-    require(actual == dict(head["fingerprint"], version=head["version"], commit=plugin) and
-            prior == dict(repository=head["repository"], edition=head["edition"],
-                          engine={"state": "unpublished"}, plugin=actual),
-            "최초 엔진 또는 직전 플러그인 기록 불일치")
-    return {"engine": {"state": "unpublished"}, "plugin": None}
+    supplied = historical(repo, plugin)
+    actual = _unit(supplied, "plugin")
+    require(all(supplied[k] == head[k] for k in ("repository", "edition")) and
+            actual == dict(head["fingerprint"], version=head["version"], commit=plugin),
+            "직전 플러그인 기록 불일치")
+    return (dict(repository=head["repository"], edition=head["edition"],
+                 engine={"state": "unpublished"}, plugin=actual),
+            {"engine": {"state": "unpublished"}, "plugin": None})
 
 
 def trusted_history(repo: Path, prior: dict, candidate: str, previous: str | None, plugin_previous: str | None,
                     *, approvals: Path | None = None, first_engine: str | None = None):
     if first_engine is not None:
-        supply_history.require(previous is None, "미발행 엔진에 직전 커밋 지정 불가")
-        return _first_history(repo, prior, candidate, plugin_previous, approvals, first_engine)
+        supply_history.require(previous is None and plugin_previous != candidate,
+                               "미발행 엔진에 직전 커밋 지정 또는 후보 자기 참조 금지")
+        expected, history = first_baseline(repo, plugin_previous, approvals, first_engine)
+        supply_history.require(prior == expected, "최초 엔진 또는 직전 플러그인 기록 불일치")
+        return history
     refs = (previous, plugin_previous if plugin_previous is not None else previous)
     for unit, ref in zip(UNITS, refs):
         if not ref or not re.fullmatch("[0-9a-f]{40}", ref) or ref == candidate or ref != _unit(prior, unit)["commit"]:

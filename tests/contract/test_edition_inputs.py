@@ -506,3 +506,41 @@ def test_ambiguous_skill_never_publishes(retained, tmp_path, defect):
     with pytest.raises(ManifestInvalid, match="workflow-lookup"):
         pe.prepare(source, base, db, json.dumps(review).encode(), out=tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_first_engine_review_binds_plugin_and_external_decision(repos, tmp_path):
+    from hashlib import sha256
+
+    source, base, _, data = repos
+    review = json.loads(json.dumps(data))
+    plugin = review["prior"]["plugin"]
+    raw = json.dumps(dict(av._identity(base), unit="engine", decision="unpublished", reviewer="test",
+                          reviewed_at="2026-12-16T00:00:00Z", scope="fixture", references=["fixture"])).encode()
+    digest = sha256(raw).hexdigest()
+    db = tmp_path / "first.db"
+    heads = manage_supply.initialize(db, base, None, plugin["commit"], first_engine=digest, evidence=raw)
+    plugin["approval_id"] = heads["plugin"]["approval_id"]
+    review["prior"]["engine"] = dict(state="unpublished", evidence_sha256=digest)
+    for field, extra in (("engine", {"state": "unknown"}), ("engine", {"commit": plugin["commit"]}),
+                         ("engine", {"evidence_sha256": "b"*64}), ("plugin", {"approval_id": "c"*64}),
+                         ("plugin", {"sha256": "d"*64}), ("plugin", {"state": "unpublished"})):
+        bad = json.loads(json.dumps(review))
+        bad["prior"][field].update(extra)
+        with pytest.raises(ManifestInvalid):
+            edition_inputs.history(edition_inputs.parse(json.dumps(bad).encode()), base, db)
+    with pytest.raises(ManifestInvalid):
+        edition_inputs.parse(json.dumps(dict(review, goals=dict(review["goals"], channel="plugin"))).encode())
+    out = tmp_path / "generated"
+    pinned = source, base, db, review
+    built = run_review(pinned, review, out=out)
+    assert built.returncode == 0, built.stderr
+    assert av.receipt(out)["engine"] == {"state": "unpublished"}
+    assert digest not in (out / av.BASELINE).read_text()
+    final = tmp_path / "final"
+    shutil.copytree(base, final)
+    shutil.copytree(out, final, dirs_exist_ok=True)
+    candidate = commit(final)
+    check = run_review((source, final, db, review), review, candidate=candidate)
+    assert check.returncode == 0, check.stderr
+    (final / av.BASELINE).write_bytes((base / av.BASELINE).read_bytes())
+    assert run_review((source, final, db, review), review, candidate=commit(final)).returncode == 1

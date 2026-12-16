@@ -120,9 +120,9 @@ ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-work
 <!-- artifact-upgrade -->
 ### 설치 갱신 / Upgrading an installation
 
-엔진과 Claude Code 플러그인의 다음 배포 후보는 각각 **0.3.0**이다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
+엔진 **0.3.0**과 Claude Code 플러그인 **0.3.0**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
 
-Update the marketplace and plugin in their original scope. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
+Update the marketplace and plugin in their original scope. Check the default branch for plugin availability and the separate release history for engine artifacts. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
 
 엔진 버전은 `pyproject.toml`의 `project.version`, 플러그인 버전은 `.claude-plugin/plugin.json`의 `version` 한 곳에서 관리한다. `uv lock`으로 자체 패키지 항목을 맞춘다. 마켓 항목에 버전을 중복 선언하지 않는다. 검토한 체크아웃에서 `uv sync --locked --extra dev`로 개발 환경을 준비하고 활성화한다. Git, Claude Code, pip와 uv에 캐시된 PyYAML이 필요하다.
 
@@ -288,7 +288,14 @@ python -m tools.manage_supply --ledger "$APPROVALS" status
 python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" \
   --edition "$EDITION" --output "$OUTPUT" --supply-approvals "$APPROVALS" \
   --first-engine "$FIRST_ENGINE" --previous-plugin "$PREVIOUS_PLUGIN"
+python -m tools.check_upgrade --candidate "$COMMIT" --scope both \
+  --first-engine "$FIRST_ENGINE" --previous-plugin "$PREVIOUS_PLUGIN" \
+  --supply-approvals "$APPROVALS" --release-record "$OUTPUT/release.json"
 ```
+
+최초 엔진에는 `--from-engine`을 지정하지 않는다. 보관 휠을 빈 환경에 설치하고 강제 재설치한 뒤 별도 신규 설치와 비교한다. 이전 프로젝트는 구형 플러그인으로 만들고 원래 표준으로 복구할 때 파일이 유지되는지 확인한다. 두 범위의 플러그인 갱신·재시도·신규 설치도 검사한다.
+
+Omit `--from-engine` for a first publication. Install the retained wheel, force a reinstall and compare both with a second clean environment. Check an existing project created by the old plugin against its original standard without changing its files. Test plugin upgrade, retry and fresh install in both scopes.
 
 1. 플러그인 승인 전에 같은 명령에 `--recheck`를 추가해 확인한다. 공동 `release.json`과 검토한 해시를 고정한다. 기존 `approve --unit plugin` 명령에서 `--previous-id`를 유지하고 `--first-engine "$FIRST_ENGINE"`을 추가한다.
 2. `begin`과 실제 마켓 커밋의 `confirm`이 끝나면 **같은 기록**으로 `approve --unit engine`을 요청한다. 이때만 `--previous-id`를 `--first-engine "$FIRST_ENGINE"`으로 대체한다.
@@ -296,7 +303,16 @@ python -m tools.release_candidate --commit "$COMMIT" --repository "$REPOSITORY" 
 
 Before plugin approval, repeat the build command with `--recheck`. Pin the joint `release.json` and its reviewed hash. Add `--first-engine "$FIRST_ENGINE"` to the plugin approval and keep its previous ID. After a granted attempt and market confirmation, approve the engine using the **same record** and replace `--previous-id` with `--first-engine "$FIRST_ENGINE"`. Request a separate grant. Confirm the observed source archive, wheel and `SHA256SUMS` together. Apply the retry rules above on a lost response. Future approvals use the actual delivery IDs.
 
-이 절차는 승인 순서를 다룬다. 최초 엔진의 신규 설치·재설치와 원장 복원 검증을 마칠 때까지 실제 공급은 보류한다. / This procedure covers approvals. Hold publication until clean install, reinstall and ledger restoration have been verified.
+**독립 복원 / Independent restoration**
+
+승인·시도·확인 후마다 `checkpoint`의 `state_sha256`을 별도 권한으로 보존한다. SQLite 백업과 결정 원본, 승인한 네 파일을 별도 위치에 보관한다. 원장과 후보에 접근할 수 없는 환경에서 사본을 복원하고 독립 보관한 지문을 입력한다. 승인 ID와 미확정 시도를 실제 공급처와 대조한 뒤에만 재개한다.
+
+After each approval, attempt or confirmation, retain `state_sha256` under separate access controls. Back up SQLite, the decision and the four original files. Restore without access to the primary or candidate, then compare against the independently kept digest. Reconcile IDs and outstanding attempts with the real channel before resuming.
+
+```sh
+python -m tools.manage_supply --ledger "$APPROVALS" checkpoint
+python -m tools.manage_supply --ledger "$RESTORED" verify-restore --state-sha256 "$STATE_SHA256"
+```
 
 #### 파생판 생성과 재시도 / Preparing and retrying a derived edition
 
@@ -359,6 +375,10 @@ Pass **the same externally reviewed JSON** on stdin twice. Use a trusted tool ch
 | `target` | `repository`, `edition`, `base_sha`, `main_sha` | 대상 설정·문서 기준과 검토한 기본 브랜치 / Target base and reviewed main |
 | `goals` | `standard`, `digest`, `engine`, `plugin`, `channel` | 대상 표준 버전·지문과 독립 목표 / Target standard version and digest, independent versions and `both`, `engine` or `plugin` |
 | `prior.engine`, `prior.plugin` | `commit`, `version`, `format`, `sha256`, `approval_id`, `record_sha256` | SQLite의 채널별 최신 공급 확인. `fingerprint`의 두 키를 펼친다 / Latest delivered heads with flattened fingerprint fields. Use JSON `null` for `record_sha256` only with `v1` |
+
+최초 발행은 `prior.engine`만 `{"state":"unpublished","evidence_sha256":"<64 hex>"}`로 바꾼다. `prior.plugin`은 기존 공급값을 유지하고 `goals.channel`은 `both`로 정한다. 해시는 내장 기록에서 제외한다.
+
+For a first engine, use the unpublished object above for `prior.engine`, retain the full prior plugin delivery and require `goals.channel` to be `both`. Keep the evidence digest out of the embedded receipt.
 
 저장소는 `https://github.com/OWNER/REPO`, 커밋은 소문자 40자리, 지문·승인 ID는 소문자 64자리, 버전은 `major.minor.patch`로 작성한다. `REVIEW`는 후보 밖에서 검토한 원문, `APPROVALS`는 읽기 전용으로 여는 외부 SQLite 파일이다. [입력 계약](tools/edition_inputs.py) · [실행 예제를 포함한 테스트](tests/contract/test_edition_inputs.py)
 
