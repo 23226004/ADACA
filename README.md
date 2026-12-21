@@ -23,11 +23,11 @@
 
 결정 근거를 먼저 남기거나 별도 설계 문서에 따라 구현하는 경우, 그 기록을 확인한 뒤 변경한다. 실패할 때만 고쳐서 재검증했다면 적용 행은 `CHECK → DO → CHECK`다. 기록은 한 문서로 합칠 수 있다. 수정에 딸린 테스트는 DO에 포함한다. 사용자 입력이 필요하면 다음 단계, 필요한 선택이나 자료와 답을 받은 뒤 할 일을 한 행에 적는다.
 
-작업 문서를 저장하기 직전에 프로젝트 루트에서 `autodocs workflow --tool claude --lang ko --stage PLAN --json` 또는 `--tool codex`로 조회한다. [저장 규칙](docs/guides/engineering-workflow.md#workflow.documents)의 기본 위치는 `docs/tasks/<task>/<stage>.md`이다. 실제 단계로 조회해 `work_documents.next_title_prefix` 뒤에 제목을 붙인다. 예를 들어 `# 2026-12-16 · 04 · PLAN · 검사 결과 보존 계획`이면 요약의 링크 표시명은 `PLAN · 검사 결과 보존 계획`이다. 저장한 첫 H1에서 날짜와 순번까지만 빼고 회차와 제목은 그대로 옮긴다. C12는 경로, 날짜, 일일 순번, 단계 누락과 파일명 불일치를 검사한다. 이전 표준은 원래 규칙을 따른다.
+작업 문서를 저장하기 직전에 프로젝트 루트에서 `autodocs workflow --tool claude --lang ko --stage PLAN --json` 또는 `--tool codex`로 조회한다. [저장 규칙](docs/guides/engineering-workflow.md#workflow.documents)의 기본 위치는 `docs/tasks/<task>/<stage>.md`이다. 실제 단계로 조회해 `work_documents.next_title_prefix` 뒤에 제목을 붙인다. 예를 들어 `# 2026-12-16 · 04 · PLAN · 검사 결과 보존 계획`이면 요약의 링크 표시명은 `PLAN · 검사 결과 보존 계획`이다. 저장한 첫 H1에서 날짜와 순번까지만 빼고 회차와 제목은 그대로 옮긴다. C12는 경로, 날짜, 일일 순번, 단계 누락과 파일명 불일치를 검사한다. 예를 들어 작업 폴더의 `cart-plan-2.md`와 `cart-plan-2.en.md`는 모두 H1에 PLAN을 쓴다. 이전 표준은 원래 규칙을 따른다.
 
 Verify any required decision record before the dependent edit. When a failed check triggers a fix and another check, report `CHECK → DO → CHECK` even for one combined record. Keep supporting tests with DO. If you need input, name the next stage, ask for the choice or material and explain what you will do with it in the same row.
 
-Before saving a task document, select its stage with `autodocs workflow --tool codex --lang en --stage PLAN --json` or use `--tool claude`. Append the title to `work_documents.next_title_prefix`. [C12](docs/guides/engineering-workflow.en.md#workflow.documents) checks the location, date, daily number and stage against the filename. For each summary link, copy the stage, round and full title from the saved H1. Remove only `# date · number · `. Earlier pins retain their previous checks.
+Before saving a task document, select its stage with `autodocs workflow --tool codex --lang en --stage PLAN --json` or use `--tool claude`. Append the title to `work_documents.next_title_prefix`. [C12](docs/guides/engineering-workflow.en.md#workflow.documents) checks the location, date, daily number and stage against the filename. For example, both `cart-plan-2.md` and `cart-plan-2.en.md` in a task folder need PLAN in the H1. For each summary link, copy the stage, round and full title from the saved H1. Remove only `# date · number · `. Earlier pins retain their previous checks.
 
 Standard 0.7.0 supplies the same [work summary](docs/guides/engineering-workflow.en.md#workflow.summary) to Codex and Claude, including for short questions. Use one summary in the reply language and respect strict output formats. During an explicit upgrade, compare with a fresh project and merge the summary link and context section into existing files. Existing pins stay in effect.
 
@@ -145,7 +145,7 @@ ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-work
 <!-- artifact-upgrade -->
 ### 설치 갱신 / Upgrading an installation
 
-엔진 **0.7.0**과 Claude Code 플러그인 **0.7.0**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
+엔진 **0.7.1**과 Claude Code 플러그인 **0.7.1**이며 표준은 **0.7.0**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
 
 Update the marketplace and plugin in their original scope. Check the default branch for plugin availability and the separate release history for engine artifacts. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
 
@@ -380,7 +380,7 @@ pytest
 ```bash
 python -m tools.verify_release .
 uv build
-python -m tools.verify_release . --wheel dist/autodocs-0.7.0-py3-none-any.whl --sdist dist/autodocs-0.7.0.tar.gz
+python -m tools.verify_release . --wheel dist/autodocs-0.7.1-py3-none-any.whl --sdist dist/autodocs-0.7.1.tar.gz
 ```
 
 `verify_release`와 휠·소스 배포본 빌드는 같은 사전 검사를 실행한다. 기본판과 `standard/versions/index.yaml`에 등록된 이전 판의 문서 템플릿을 모두 렌더링한다. 조건부·선택 문서도 포함한다. 필수 제목이나 포인터의 `$context_path`가 빠지면 오류에 표시된 판과 템플릿을 확인한다.

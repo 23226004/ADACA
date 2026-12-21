@@ -30,11 +30,13 @@ def _roots(manifest: dict) -> tuple[str, str]:
     return root, root + manifest["workflow"]["work_documents"]["directory"] + "/"
 
 
-def _stage_file(stem: str, stages: set[str], *, task: bool) -> str | None:
-    # 기본 plan.md, plan-2.md 및 기존 07-name-plan.md 관례를 인식한다.
+def _stage_file(stem: str, stages: set[str], *, task: bool, staged_title: bool) -> str | None:
     parts = re.split(r"[-_.]", stem.lower())
     if parts[0] in stages and (task or len(parts) == 1 or parts[1].isdigit()):
         return parts[0].upper()
+    # cart-plan-2의 회차는 단계 판정에서만 제외하고 문서·번역본 식별에는 유지한다.
+    if staged_title and len(parts) >= 3 and parts[-1].isdigit():
+        parts.pop()
     if (task or parts[0].isdigit()) and parts[-1] in stages:
         return parts[-1].upper()
     return None
@@ -53,6 +55,7 @@ def _inspect(manifest: dict, snapshot: Snapshot) -> tuple[list[Finding], dict[st
     root, directory = _roots(manifest)
     stages = {s.lower() for s in manifest["workflow"]["stages"]}
     title = manifest["workflow"]["work_documents"]["title"]
+    staged_title = title == STAGE_TITLE
     issues = []
     numbers = defaultdict(int)
     owners = defaultdict(set)
@@ -69,7 +72,7 @@ def _inspect(manifest: dict, snapshot: Snapshot) -> tuple[list[Finding], dict[st
         if stem.rpartition(".")[2] in LANGUAGES and "." in PurePosixPath(stem).name:
             stem = stem.rpartition(".")[0]
         task = path.startswith(directory)
-        stage = _stage_file(PurePosixPath(stem).name, stages, task=task)
+        stage = _stage_file(PurePosixPath(stem).name, stages, task=task, staged_title=staged_title)
         if not path.startswith(root):
             if stage:
                 problem(path, "단계 문서가 문서 폴더 밖에 있습니다", f"{directory}<task>/<stage>.md")
@@ -92,7 +95,7 @@ def _inspect(manifest: dict, snapshot: Snapshot) -> tuple[list[Finding], dict[st
         records[path] = (stem, key)
         owners[key].add(stem)
         actual = None
-        if title == STAGE_TITLE and (task or stage):
+        if staged_title and (task or stage):
             actual = _heading_stage(text, manifest["workflow"]["stages"])
             if not actual:
                 problem(path, "첫 H1의 단계가 없거나 잘못되었습니다",
@@ -106,7 +109,7 @@ def _inspect(manifest: dict, snapshot: Snapshot) -> tuple[list[Finding], dict[st
             problem(path, f"일일 순번 중복: {key[0]} · {key[1]:02d}",
                     f"기존 번호를 유지하고 새 문서에는 {numbers[key[0]] + 1:02d}부터 부여하세요")
         if len(translations[stem]) > 1:
-            fields = "날짜·순번·단계" if title == STAGE_TITLE else "날짜·순번"
+            fields = "날짜·순번·단계" if staged_title else "날짜·순번"
             problem(path, f"번역본의 {fields} 불일치", f"원문과 같은 {fields} 표기를 사용하세요")
     return sorted(issues, key=lambda f: f.path), numbers
 

@@ -163,15 +163,33 @@ def test_stage_prefix_matches_path_and_link_guidance(project, capsys, stage):
     assert run(capsys, project, "check", "--json")["ok"]
 
 
-@pytest.mark.parametrize("name", ["plan.md", "plan-2.en.md", "07-cart-plan.md", "cart-plan.md"])
-def test_wrong_stage_reaches_hook(project, capsys, name):
+@pytest.mark.parametrize("name,expected", [
+    ("plan.md", "PLAN"), ("plan-2.en.md", "PLAN"), ("07-cart-plan.md", "PLAN"), ("cart-plan.md", "PLAN"),
+    ("cart-plan-2.md", "PLAN"), ("mixed-stage-070-do-7.md", "DO"),
+    ("cart_CHECK_10.ko.md", "CHECK"), ("cart.analysis.3.en.md", "ANALYSIS"),
+])
+def test_wrong_stage_reaches_hook(project, capsys, name, expected):
     path = "docs/tasks/cart/" + name
     write(project, path, f"# {TODAY} · 01 · DESIGN · Cart")
     report = run(capsys, project, "check", "--json", code=1)
     issue, = report["findings"]
     assert issue["check_id"] == "C12" and issue["path"] == path
     hook_text = hook(project, "post_write.py", tool_input={"file_path": path})
-    assert "PLAN" in hook_text and "DESIGN" in hook_text and "C12" in hook_text
+    assert expected in issue["message"] and "DESIGN" in issue["message"]
+    assert expected in hook_text and "DESIGN" in hook_text and "C12" in hook_text
+
+
+def test_round_only_qualifies_a_final_stage_and_preserves_translation_keys(project, capsys):
+    write(project, "docs/tasks/cart/cart-design-2.ko.md", f"# {TODAY} · 01 · DESIGN 2차 · 설계")
+    write(project, "docs/tasks/cart/cart-design-2.en.md", f"# {TODAY} · 01 · DESIGN 2 · Design")
+    write(project, "docs/tasks/cart/cart-design-3.md", f"# {TODAY} · 02 · DESIGN · Revision")
+    write(project, "docs/tasks/cart/cart-plan-notes-2.md", f"# {TODAY} · 03 · DO · Notes")
+    write(project, "docs/guides/cart-plan-2.md", "# Reference")
+    assert run(capsys, project, "check", "--json")["ok"]
+    path = "docs/07-cart-plan-2.md"
+    write(project, path, f"# {TODAY} · 04 · CHECK · Cart")
+    issue, = run(capsys, project, "check", "--json", code=1)["findings"]
+    assert issue["path"] == path and issue["check_id"] == "C12" and "PLAN" in issue["message"]
 
 
 def test_stage_rounds_translations_and_non_stage_docs(project, capsys):
@@ -189,6 +207,7 @@ def test_pinned_050_keeps_stage_free_prefix_and_validation(tmp_path, capsys):
     archive = ROOT / "standard/versions/0.5.0"
     run(capsys, tmp_path, "init", "--name", "old", "--language", "mixed", "--kind", "cli", standard=archive)
     write(tmp_path, "docs/tasks/cart/plan.md", f"# {TODAY} · 01 · Cart")
+    write(tmp_path, "docs/07-cart-plan-2.md", "# Reference")
     old = run(capsys, tmp_path, "workflow", "--tool", "claude", "--stage", "PLAN", "--json")
     assert old["version"] == "0.5.0" and old["work_documents"]["next_title_prefix"] == f"# {TODAY} · 02 · "
     assert old["work_documents"]["path"] == "docs/tasks/<task>/<stage>.md"
