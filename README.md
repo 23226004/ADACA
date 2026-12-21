@@ -145,7 +145,7 @@ ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-work
 <!-- artifact-upgrade -->
 ### 설치 갱신 / Upgrading an installation
 
-엔진 **0.7.1**과 Claude Code 플러그인 **0.7.1**이며 표준은 **0.7.0**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
+엔진 **0.7.1**과 Claude Code 플러그인 **0.7.1**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
 
 Update the marketplace and plugin in their original scope. Check the default branch for plugin availability and the separate release history for engine artifacts. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
 
