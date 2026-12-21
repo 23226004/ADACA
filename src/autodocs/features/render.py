@@ -6,7 +6,7 @@ from datetime import date
 from string import Template
 from urllib.parse import quote
 
-from autodocs.features import layout
+from autodocs.features import layout, workflow
 from autodocs.features.checks.docs import missing_sections
 from autodocs.foundation import ManifestInvalid, Profile, ProjectLayout, norm_rel
 from autodocs.platform import standard
@@ -20,6 +20,9 @@ def substitutions(manifest: dict, profile: Profile, paths: ProjectLayout) -> dic
         "standard_version": manifest["standard"]["version"],
         "date": date.today().isoformat(),
         "context_path": paths.doc_paths["project_context"],
+        "work_summary": workflow.summary_instructions(manifest),
+        "work_documents": workflow.document_instructions(manifest),
+        "summary_labels": workflow.summary_labels(manifest),
         "layer_dirs": "\n".join(f"- {lid}: `{d}/`" for lid, d in paths.layer_dirs.items()),
     }
 
@@ -94,6 +97,12 @@ def validate_templates(manifest: standard.Manifest) -> None:
     sample = Profile(name="project", kind="example", language="example",
                      standard_version=manifest["standard"]["version"])
     subs = substitutions(manifest, sample, paths)
-    pointer(manifest, subs, require_variable=True)
+    entry = pointer(manifest, subs, require_variable=True)
+    if subs["summary_labels"] and entry.count(subs["summary_labels"]) != 1:
+        raise ManifestInvalid("docs.pointer_template에 $summary_labels를 한 번 넣으세요")
     for key in manifest["docs"]["types"]:
-        document(manifest, paths, key, subs)
+        text = document(manifest, paths, key, subs)
+        if key == "project_context" and subs["work_summary"] and text.count(subs["work_summary"]) != 1:
+            raise ManifestInvalid("docs.types.project_context에 $work_summary를 한 번 넣으세요")
+        if key == "project_context" and subs["work_documents"] and text.count(subs["work_documents"]) != 1:
+            raise ManifestInvalid("docs.types.project_context에 $work_documents를 한 번 넣으세요")

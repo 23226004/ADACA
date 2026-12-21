@@ -7,6 +7,13 @@
 
 ### Changed
 
+- 0.7.0 후보에서 선행 결정 기록 확인, 복합 단계의 재진입 표시를 한·영 표준과 두 어댑터에 연결했다. 요약 링크는 저장한 단계·회차·제목을 그대로 쓰고 보조 작업은 해당 단계에 묶는다. 입력을 요청할 때는 답을 받은 뒤 할 일도 안내한다. 0.6.0의 지문과 가이드는 그대로 보존했다.
+
+- 0.6.0 후보에서 단계별 문서 제목과 요약 링크에 PLAN·DESIGN·DO·CHECK·ANALYSIS를 표시한다. C12가 단계 누락과 파일명·번역본 불일치를 검출한다. 기존 0.5.0 판의 규칙은 보존한다.
+
+- 0.5.0 후보에서 공통 작업 문서 규칙과 C12를 추가했다. 두 어댑터가 저장 전 다음 순번을 조회하고, 저장 후 경로·날짜·중복을 검사한다. 표준 0.4.0의 원래 지문과 안내를 보존했다.
+
+- 엔진과 Claude 플러그인 0.4.1 후보에서 `audit`·`check`의 JSON 옵션을 시작 안내와 연결했다. 일반 셸에서 플러그인 실행기로 저장하는 방법과 표준 위반 시 JSON 출력을 검증한다. 프로젝트 표준은 0.4.0을 유지한다.
 - [ADR-005](docs/adr/ADR-005.md)를 채택했다. 검증한 최종 커밋과 채널별 공급 승인·확인을 연결하고, 안정 채널 승격 전 복원 조건을 정했다.
 - [ADR-005](docs/adr/ADR-005.md)의 S4-05를 구현했다. 검증한 파생판만 한 번에 공개하고, 재시도와 동시 실행에서는 기존 결과가 완전히 일치할 때만 재사용한다.
 - [ADR-005](docs/adr/ADR-005.md)의 S4-04를 구현했다. 휠과 플러그인의 갱신·재시도·신규 설치에서 삭제된 경로의 잔존과 파일·실행 권한·설정 차이를 검사한다.
@@ -19,6 +26,7 @@
 
 ### Added
 
+- 표준·엔진·Claude 플러그인 0.4.0 후보에 [한·영 작업 요약](docs/guides/engineering-workflow.md#workflow.summary)을 추가했다. Codex와 Claude의 첫 질문, 일반·단계별 조회, 문서 링크 지시와 0.3.0 고정 프로젝트 호환성을 검사한다.
 - Claude Code 플러그인 어댑터: `.claude-plugin/plugin.json`, `bin/autodocs` 런처, `/std-init` `/std-adopt` `/std-audit` `/std-check`, `standard-workflow` 스킬, SessionStart(audit 주입)·PostToolUse(docs 문서 조언)·Stop(세션당 1회 알림) 훅. hooks.json 계약 테스트와 훅 subprocess 테스트, 실세션 검증 증거(`tests/contract/live-run.json`)와 freshness 테스트 24건
 - 표준 SSOT `standard/manifest.yaml` v0.1.0 — 문서 10종, 4계층, 검사 C01~C11, 4상태
 - 결정 목록 `standard/DECISIONS.md` (D-01·03·04·05 확정)
@@ -28,6 +36,10 @@
 - 저장소 자체에 표준 적용 (dogfooding)
 
 ### Changed
+
+- 0.6.0 후보에서 단계별 문서 제목과 요약 링크에 PLAN·DESIGN·DO·CHECK·ANALYSIS를 표시한다. C12가 단계 누락과 파일명·번역본 불일치를 검출한다. 기존 0.5.0 판의 규칙은 보존한다.
+
+- 0.5.0 후보에서 공통 작업 문서 규칙과 C12를 추가했다. 두 어댑터가 저장 전 다음 순번을 조회하고, 저장 후 경로·날짜·중복을 검사한다. 표준 0.4.0의 원래 지문과 안내를 보존했다.
 
 - (3~5단계) 남은 정책 상수 전부 manifest 로: `scan`(skip_dirs, source_ext→language, keep_file, index_files), preset `import_roots/aliases/entry_dirs/languages/default_for/discouraged_for`, `compliance.{states.*.next, adopt_plan, input_error_id, pointer_max_lines, override_log}`, `docs.{pointer_template, section_heading_depth}`, openapi `must_have`. `dependency_rules.allowed` 와 `checks[].applies_to` 를 실제로 읽음
 - C05 리졸버 재작성: preset `import_roots` 기준 해석 + Snapshot 에 존재하는 경로만 계층 인정 (stdlib/npm 이름 충돌 제거), ImportFrom names, TS side-effect/dynamic/type/`export * from`, 주석 제거, `.js→.ts` ESM 관례, C# alias/global/한 줄 다중 using, 파싱 실패·미지원 언어는 INFO, 파일당 목적지 계층별 1건

@@ -286,6 +286,8 @@ def validate(m: dict, *, sources: dict[str, str] | None = None) -> None:
         if not isinstance(states.get(s), dict) or not isinstance(states[s].get("next"), str):
             errs.append(f"compliance.states.{s}.next 는 문자열 필수")
     _validate_checks(c.get("checks"), types, errs)
+    if "work_documents" in m["workflow"]:
+        path_key(m["docs"].get("root"), "docs.root")
 
     try:
         validate_workflow(m["workflow"], types)

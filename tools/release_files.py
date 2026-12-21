@@ -15,7 +15,7 @@ __init__.py __main__.py cli.py customization/__init__.py
 features/__init__.py features/adopt.py features/audit.py features/checks/__init__.py
 features/checks/docs.py features/checks/meta.py features/checks/structure.py
 features/init.py features/layout.py features/profile.py features/project.py
-features/release.py features/render.py features/report.py features/state.py features/workflow.py
+features/release.py features/render.py features/report.py features/state.py features/workflow.py features/work_documents.py
 foundation/__init__.py foundation/errors.py foundation/paths.py foundation/types.py
 platform/__init__.py platform/fs.py platform/guides.py platform/imports.py
 platform/manifest_schema.py platform/standard.py platform/versions.py platform/yaml_io.py

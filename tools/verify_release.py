@@ -14,7 +14,7 @@ from zipfile import BadZipFile
 from autodocs.features import profile
 from autodocs.features.release import validate_bundle
 from autodocs.foundation import AutodocsError, ManifestInvalid, StandardRef, safe_path
-from autodocs.platform import standard, versions, yaml_io
+from autodocs.platform import guides, standard, versions, yaml_io
 from tools import artifact_versions, release_files
 from tools.package_checks import verify_sdist, verify_wheel
 from tools.release_files import HOOKS
@@ -49,8 +49,11 @@ def names(paths, tool: str = "") -> list[str]:
         require(not start and data["description"] and name == expected,
                 f"{path}: name={name!r}, expected={expected!r}")
         if tool:
+            targets = re.findall(r"\bworkflow\s+--tool\s+([\w-]+)", body)
+            require(set(targets) == {tool}, f"{path}: workflow --tool 대상 불일치 {targets}")
             require(all(token in body for token in (f"workflow --tool {tool}", "review.retry",
-                                                      "workflow.completion", "guide_root")),
+                                                      "workflow.completion", "workflow.work_summary",
+                                                      "workflow.work_documents", "next_title_prefix", "--stage", "guide_root")),
                     f"{path}: 공통 단계 조회 안내 누락")
         actual.append(name)
     return actual
@@ -58,6 +61,9 @@ def names(paths, tool: str = "") -> list[str]:
 
 def verify_adapters(root: Path, m: dict) -> None:
     specs = m["adapters"]
+    require("work_summary" in m["workflow"], "기본판에 workflow.work_summary가 필요합니다")
+    require("work_documents" in m["workflow"], "기본판에 workflow.work_documents가 필요합니다")
+    require(m["workflow"]["work_documents"]["title"] == guides.STAGE_TITLE, "workflow.work_documents 제목에 STAGE가 필요합니다")
     readme = read(root / "README.md")
     for tool, folder in (("codex", "adapters/codex"), ("claude", "skills")):
         spec = specs[tool]
@@ -104,7 +110,7 @@ def verify_hooks(root: Path, declared: list[str]) -> None:
                     filters.append(hook.get("if"))
     require(actual == {HOOKS[k] for k in declared}, f"hooks.json: {actual}")
     if "post-write-docs" in declared:
-        require(len(filters) == 2 and set(filters) == {"Write(docs/**/*.md)", "Edit(docs/**/*.md)"},
+        require(len(filters) == 2 and set(filters) == {"Write(**/*.md)", "Edit(**/*.md)"},
                 "hooks.json: 문서 Write/Edit 등록 불일치")
     for launcher in ("bin/autodocs", "bin/py.sh"):
         require((root / launcher).is_file(), f"{launcher} 누락")

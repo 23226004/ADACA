@@ -9,7 +9,9 @@ from pathlib import Path
 from autodocs.foundation import ManifestInvalid, norm_rel, safe_path
 
 LANGUAGES = ("ko", "en")
+SUMMARY_ROWS = ("used", "skipped", "documents", "next")
 STAGES = ("PLAN", "DESIGN", "DO", "CHECK", "ANALYSIS")
+STAGE_TITLE = "YYYY-MM-DD · NN · STAGE · Title"
 ACTIONS = frozenset({"read_context", "audit", "scope", "define_contract", "design_tests",
                      "implement", "test", "update_docs", "check", "verify_evidence", "assess", "handoff"})
 _ANCHOR = re.compile(r'<a id="([a-z][a-z0-9_.-]*)"></a>')
@@ -64,6 +66,10 @@ def _read(root: Path, name: str, group: str, items: dict[str, Item], inputs: dic
 
 def _references(workflow: dict):
     yield workflow["definition_of_done"]["guide"]
+    if "work_documents" in workflow:
+        yield workflow["work_documents"]["guide"]
+    if "work_summary" in workflow:
+        yield workflow["work_summary"]["guide"]
     for stage, spec in workflow["stages"].items():
         yield spec["guide"]
         yield from spec["reviews"]
@@ -162,6 +168,36 @@ def validate_workflow(w: dict, docs: dict) -> None:
                 raise ManifestInvalid(f"contexts.{name}.evidence 목록 오류")
         if w["definition_of_done"]["guide"] != "workflow.completion":
             raise ManifestInvalid("definition_of_done.guide 완료 기준 오류")
+        # 이전 표준에는 이 항목이 없다. 선언한 버전은 두 언어를 모두 제공해야 한다.
+        if "work_documents" in w:
+            spec = w["work_documents"]
+            if (not isinstance(spec, dict) or set(spec) != {"guide", "directory", "title", *LANGUAGES}
+                    or spec["guide"] != "workflow.documents"
+                    or spec["title"] not in ("YYYY-MM-DD · NN · Title", STAGE_TITLE)
+                    or not spec["directory"] or norm_rel(spec["directory"]) != spec["directory"]):
+                raise ManifestInvalid("work_documents 문서 폴더, 제목 형식 또는 가이드 오류")
+            for lang in LANGUAGES:
+                line = spec[lang]
+                if (not isinstance(line, str) or len(line.splitlines()) != 1
+                        or not all(token in line for token in ("{path}", "{title}", "next_title_prefix"))):
+                    raise ManifestInvalid(f"work_documents.{lang}에 경로·제목·다음 번호 안내가 필요합니다")
+                if spec["title"] == STAGE_TITLE and "--stage" not in line:
+                    raise ManifestInvalid(f"work_documents.{lang}에 --stage 조회 안내가 필요합니다")
+        if "work_summary" in w:
+            summary = w["work_summary"]
+            if (not isinstance(summary, dict) or set(summary) != {"guide", *LANGUAGES}
+                    or summary["guide"] != "workflow.summary"):
+                raise ManifestInvalid("work_summary 한·영 선언 또는 가이드 오류")
+            for lang in LANGUAGES:
+                rows = summary[lang]
+                if (not isinstance(rows, dict) or set(rows) != {"instruction", *SUMMARY_ROWS}
+                        or any(not isinstance(v, str) or not v.strip() or len(v.splitlines()) != 1
+                               for v in rows.values())):
+                    raise ManifestInvalid(f"work_summary.{lang}에 출력 지시와 네 행을 한 줄씩 지정하세요")
+                for key in SUMMARY_ROWS:
+                    label, _, meaning = rows[key].partition(" — ")
+                    if not label.strip() or not meaning.strip():
+                        raise ManifestInvalid(f"work_summary.{lang}.{key}에 '항목 — 설명'을 지정하세요")
         revisit = w["definition_of_done"]["revisit"]
         if not {"insufficient_evidence", "implementation", "contract", "scope"} <= revisit.keys() or any(
                 s not in STAGES for s in revisit.values()):

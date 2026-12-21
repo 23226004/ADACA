@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from autodocs.features import layout
+from autodocs.features import layout, work_documents
 from autodocs.foundation import AutodocsError, Context, Diagnostic, Finding, ManifestInvalid, ProfileInvalid, Severity
 from autodocs.platform.standard import source_path
 
@@ -17,6 +17,7 @@ from . import docs, meta, structure
 Check = Callable[[Context], list[Finding]]
 
 REGISTRY: dict[str, Check] = {
+    "work_document_titles": work_documents.work_document_titles,
     "required_docs_present": docs.required_docs_present,
     "conditional_docs_present": docs.conditional_docs_present,
     "doc_required_sections": docs.doc_required_sections,
@@ -53,6 +54,9 @@ def bind(manifest: dict) -> list[tuple[dict, Check]]:
         bound.append((spec, fn))
     if not bound:
         raise ManifestInvalid(f"{source} — compliance.checks 에 검사를 한 개 이상 선언하세요")
+    expected = int("work_documents" in manifest["workflow"])
+    if sum(fn is work_documents.work_document_titles for _, fn in bound) != expected:
+        raise ManifestInvalid(f"{source} — workflow.work_documents와 work_document_titles 검사를 함께 선언하세요")
     return bound
 
 

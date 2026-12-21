@@ -1,0 +1,96 @@
+# 단계별 읽을 위치와 동작 ID. 점검 질문과 인계 기준은 한·영 가이드가 소유한다.
+guides:
+  workflow: {ko: engineering-workflow.md, en: engineering-workflow.en.md}
+  review: {ko: applying-engineering-principles.md, en: applying-engineering-principles.en.md}
+  map: {ko: software-engineering-principles-map.md, en: software-engineering-principles-map.en.md}
+  principle: {ko: software-engineering-principles-catalog.md, en: software-engineering-principles-catalog.en.md}
+  ui: {ko: ui-ux-design-principles.md, en: ui-ux-design-principles.en.md}
+
+# docs.root 아래의 기본 작업 폴더. 기존 프로젝트의 단계별 파일명은 유지한다.
+work_documents:
+  guide: workflow.documents
+  directory: tasks
+  title: "YYYY-MM-DD · NN · Title"
+  ko: "작업 문서는 대상 프로젝트의 기존 문서 경로 관례를 따르고, 없으면 `{path}`에 저장한다. 저장 직전 workflow의 next_title_prefix를 다시 확인한다. 첫 줄은 `# {title}`이다. 사용자 현지 날짜와 문서 폴더 전체에서 그날 가장 큰 순번의 다음 값(01부터)을 사용한다. 번역은 같은 번호를 쓰고 수정은 원래 번호를 유지한다. 저장 후 실제 파일과 제목을 확인하고 요약의 문서 행에 링크한다."
+  en: "Follow existing conventions under the project's documentation root. Default to `{path}`. Refresh next_title_prefix via workflow just before saving. Start with `# {title}`. Use the user's local date and one more than the highest daily number across the documentation tree, starting at 01. Translations share a number and edits retain it. Verify the file and heading, then link the file in the summary's Documents row."
+
+# 일반 질문과 도구 없이 답하는 경우에도 적용한다. 출력 언어 하나만 선택한다.
+work_summary:
+  guide: workflow.summary
+  ko:
+    instruction: "짧은 질문과 도구 없는 답변에도 결과를 먼저 적고, 마지막에 구분선(---) 뒤 **📊 ADACA 작업 요약**을 한 번만 붙인다. 해당하는 행만 한 줄씩 쓴다. JSON만 요청하는 등 엄격한 출력 형식은 그대로 지킨다."
+    used: "✅ 적용 — 실제로 한 일과 확인 결과. 실패와 미확인은 구분한다."
+    skipped: "⏭️ 생략 — 관련 작업을 생략한 경우에만 항목과 이유를 적는다."
+    documents: "📄 문서 — 작업 문서를 생성·갱신한 경우에만 쓴다. 본문에 링크가 있어도 저장한 파일 링크를 이 행에 반드시 넣는다."
+    next: "💡 다음 — 후속 행동이나 결정이 남았다면 구체적으로 적는다."
+  en:
+    instruction: "Lead with the result, even for short questions and replies without tools. End with exactly one **📊 ADACA Work Summary** after a Markdown divider (---). Use one line per applicable row. Honor strict output formats such as JSON only."
+    used: "✅ Used — State what you did and verified. Distinguish failures from unverified results."
+    skipped: "⏭️ Skipped — Include a relevant omission and its reason only when applicable."
+    documents: "📄 Documents — Only when creating or updating work documents, always link the saved files here even if linked above."
+    next: "💡 Next — Give a concrete action or decision when one remains."
+
+stages:
+  PLAN:
+    verb: Align
+    actions: [read_context, audit, scope]
+    read: [readme, project_context, requirements, architecture]
+    read_related: [adr]
+    guide: workflow.plan
+    reviews: [review.plan]
+  DESIGN:
+    verb: Design
+    actions: [define_contract, design_tests]
+    guide: workflow.design
+    reviews: [review.design]
+  DO:
+    verb: Act
+    actions: [implement, test, update_docs]
+    # structure.change_resolution_order 순서로 구현하고 docs.types의 update_triggers를 확인한다.
+    guide: workflow.do
+    reviews: [review.do]
+  CHECK:
+    verb: Check
+    actions: [test, check, verify_evidence]
+    guide: workflow.check
+    reviews: [review.check]
+  ANALYSIS:
+    verb: Analyze
+    actions: [assess, handoff]
+    # 해당 시 PR 작성, 병합 후 changelog 갱신, 배포 시 release_note와 project_context 갱신
+    guide: workflow.analysis
+    reviews: [review.analysis]
+
+# 작업자가 선택하는 조건. API 사용 여부나 직무만으로 선택하지 않는다.
+contexts:
+  overengineering:
+    condition: review.overengineering
+    stages:
+      PLAN:     {review: review.overengineering.plan,     branches: [map.simplicity]}
+      DESIGN:   {review: review.overengineering.design,   branches: [map.simplicity]}
+      DO:       {review: review.overengineering.do,       branches: [map.simplicity]}
+      CHECK:    {review: review.overengineering.check,    branches: [map.simplicity]}
+      ANALYSIS: {review: review.overengineering.analysis, branches: [map.simplicity]}
+    evidence: [current_requirement, simpler_alternative, verification_result, decision]
+  retry:
+    condition: review.retry
+    stages:
+      PLAN:     {review: review.retry.plan,     branches: [map.retry]}
+      DESIGN:   {review: review.retry.design,   branches: [map.soc, map.retry]}
+      DO:       {review: review.retry.do,       branches: [map.soc, map.retry]}
+      CHECK:    {review: review.retry.check,    branches: [map.retry]}
+      ANALYSIS: {review: review.retry.analysis, branches: [map.retry]}
+    evidence: [request_trace, order_state, refund_count]
+  ui:
+    condition: ui.flow
+    stages:
+      PLAN:     {review: ui.plan}
+      DESIGN:   {review: ui.design}
+      DO:       {review: ui.do}
+      CHECK:    {review: ui.check}
+      ANALYSIS: {review: ui.analysis}
+
+# D-10. 자동 검사가 끝난 뒤 증거와 남은 위험은 사람이 검토한다.
+definition_of_done:
+  guide: workflow.completion
+  revisit: {insufficient_evidence: CHECK, implementation: DO, contract: DESIGN, scope: PLAN}

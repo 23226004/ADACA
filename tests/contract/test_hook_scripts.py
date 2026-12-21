@@ -4,6 +4,8 @@
 """
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +29,93 @@ def _init(root: Path) -> None:
 
 
 # --- SessionStart ------------------------------------------------------------------
+@pytest.mark.parametrize("compliant", [True, False])
+def test_startup_json_example_matches_real_cli(tmp_path, compliant):
+    _init(tmp_path)
+    if not compliant:
+        (tmp_path / "README.md").unlink()
+    code, text, err = run_hook("session_start.py", {"cwd": str(tmp_path)})
+    assert code == 0 and not err and "--override" not in text
+    assert "autodocs check >" not in text
+    example, = re.findall(r"`(autodocs check [^`]+)`", text)
+    assert example == "autodocs check --json > check-result.json"
+    assert not (tmp_path / "check-result.json").exists()
+
+    cli = [sys.executable, str(REPO / "bin/autodocs")]
+    env = os.environ.copy()
+    env.pop("AUTODOCS_STANDARD_DIR", None)
+    for command in ("check", "audit"):
+        help_text = subprocess.check_output([*cli, command, "--help"], cwd=tmp_path, env=env, text=True)
+        assert "--json" in help_text
+    args, filename = example.split(" > ")
+    with (tmp_path / filename).open("wb") as out:
+        result = subprocess.run([*cli, *args.split()[1:]], cwd=tmp_path, env=env, stdout=out)
+    assert result.returncode == (0 if compliant else 1)
+    saved = json.loads((tmp_path / filename).read_bytes())
+    assert saved["ok"] is compliant
+    assert saved == json.loads(subprocess.check_output([*cli, "audit", "--json"], cwd=tmp_path, env=env))
+    if not compliant:
+        assert any(item["check_id"] == "C01" for item in saved["findings"])
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(subprocess.check_output([*cli, "audit"], cwd=tmp_path, env=env))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 셸 명령 검증")
+def test_startup_bundled_launcher_handles_spaces_and_quotes(tmp_path, monkeypatch):
+    project = tmp_path / "test project"
+    project.mkdir()
+    _init(project)
+    plugin = tmp_path / "plugin's local copy"
+    for name in ("bin", "src", "standard", "hooks", "docs/guides"):
+        shutil.copytree(REPO / name, plugin / name, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(REPO / "pyproject.toml", plugin)
+    monkeypatch.setattr(sys.modules[__name__], "HOOKS", plugin / "hooks")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    monkeypatch.delenv("AUTODOCS_STANDARD_DIR", raising=False)
+    code, text, err = run_hook("session_start.py", {"cwd": str(project)})
+    assert code == 0 and not err
+    command, = re.findall(r"`(sh [^`]+ check --json > check-result.json)`", text)
+    assert "$HOME" in command and "CLAUDE_PLUGIN_ROOT" not in command
+    subprocess.run(["sh", "-c", command], cwd=project, check=True)
+    assert json.loads((project / "check-result.json").read_bytes())["ok"]
+
+
+def test_summary_reaches_both_tools_before_the_first_question(tmp_path):
+    """단순 질문에서 스킬을 직접 호출하지 않아도 요약 규칙을 볼 수 있어야 한다."""
+    from autodocs.features import work_documents
+    from autodocs.platform import standard, yaml_io
+
+    spec = yaml_io.load(REPO / "standard/sections/workflow.yaml")["work_summary"]
+    manifest = standard.load_manifest(REPO / "standard")
+    payload = {"cwd": str(tmp_path)}
+    code, new, err = run_hook("session_start.py", payload)
+    assert code == 0 and not err and "state: new" in new
+    _init(tmp_path)
+    context = (tmp_path / "docs/context/project-context.md").read_text(encoding="utf-8")
+    for pointer in ("AGENTS.md", "CLAUDE.md"):
+        text = (tmp_path / pointer).read_text(encoding="utf-8")
+        assert "docs/context/project-context.md#작업-요약" in text
+        assert "간단한 질문" in text
+        for title in ("📊 ADACA 작업 요약", "📊 ADACA Work Summary"):
+            assert text.count(title) == 1
+        for lang in ("ko", "en"):
+            for key in ("used", "skipped", "documents", "next"):
+                assert spec[lang][key].split(" — ")[0] in text
+    code, ready, err = run_hook("session_start.py", payload)
+    assert code == 0 and not err and "state: compliant" in ready
+    (tmp_path / "README.md").unlink()
+    code, partial, err = run_hook("session_start.py", payload)
+    assert code == 0 and not err and "state: partial" in partial and "[C01]" in partial
+    for message in (new, ready, partial, context):
+        assert message.count("workflow.work_summary") == 1
+        for lang in ("ko", "en"):
+            assert message.count(work_documents.instructions(manifest, lang)["instruction"]) == 1
+            for line in spec[lang].values():
+                assert message.count(line) == 1
+    assert max(map(len, (new, ready, partial))) <= 6000
+
+
 def test_session_start_new_project(tmp_path):
     code, out, _ = run_hook("session_start.py", {"cwd": str(tmp_path), "session_id": "s"})
     assert code == 0 and "state: new" in out and "/std-init" in out
@@ -112,7 +201,6 @@ def test_stop_silent_on_non_standard_project(tmp_path):
 
 
 def test_bundled_hooks_use_adopted_version_and_custom_marker(tmp_path, monkeypatch):
-    import shutil
     from autodocs.platform import yaml_io
 
     plugin = tmp_path / "plugin"

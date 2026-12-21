@@ -19,6 +19,18 @@
 
 단계별 완료 기준과 점검표 / Stage criteria and checklists · [한국어](docs/guides/engineering-workflow.md) · [English](docs/guides/engineering-workflow.en.md)
 
+표준 0.7.0에서 Codex와 Claude는 간단한 질문에도 [작업 요약](docs/guides/engineering-workflow.md#workflow.summary)을 한 번 붙이도록 안내받는다. [공통 선언](standard/sections/workflow.yaml)의 `work_summary`에서 응답 언어와 해당 항목을 선택한다. JSON 전용 등 출력 제약은 유지한다. `init`과 `adopt`는 기존 포인터나 문서를 덮어쓰지 않는다. 기존 프로젝트를 명시적으로 전환할 때는 새로 생성한 사본과 비교해 포인터의 요약 링크와 프로젝트 컨텍스트의 요약 절을 함께 반영한다.
+
+결정 근거를 먼저 남기거나 별도 설계 문서에 따라 구현하는 경우, 그 기록을 확인한 뒤 변경한다. 실패할 때만 고쳐서 재검증했다면 적용 행은 `CHECK → DO → CHECK`다. 기록은 한 문서로 합칠 수 있다. 수정에 딸린 테스트는 DO에 포함한다. 사용자 입력이 필요하면 다음 단계, 필요한 선택이나 자료와 답을 받은 뒤 할 일을 한 행에 적는다.
+
+작업 문서를 저장하기 직전에 프로젝트 루트에서 `autodocs workflow --tool claude --lang ko --stage PLAN --json` 또는 `--tool codex`로 조회한다. [저장 규칙](docs/guides/engineering-workflow.md#workflow.documents)의 기본 위치는 `docs/tasks/<task>/<stage>.md`이다. 실제 단계로 조회해 `work_documents.next_title_prefix` 뒤에 제목을 붙인다. 예를 들어 `# 2026-12-16 · 04 · PLAN · 검사 결과 보존 계획`이면 요약의 링크 표시명은 `PLAN · 검사 결과 보존 계획`이다. 저장한 첫 H1에서 날짜와 순번까지만 빼고 회차와 제목은 그대로 옮긴다. C12는 경로, 날짜, 일일 순번, 단계 누락과 파일명 불일치를 검사한다. 이전 표준은 원래 규칙을 따른다.
+
+Verify any required decision record before the dependent edit. When a failed check triggers a fix and another check, report `CHECK → DO → CHECK` even for one combined record. Keep supporting tests with DO. If you need input, name the next stage, ask for the choice or material and explain what you will do with it in the same row.
+
+Before saving a task document, select its stage with `autodocs workflow --tool codex --lang en --stage PLAN --json` or use `--tool claude`. Append the title to `work_documents.next_title_prefix`. [C12](docs/guides/engineering-workflow.en.md#workflow.documents) checks the location, date, daily number and stage against the filename. For each summary link, copy the stage, round and full title from the saved H1. Remove only `# date · number · `. Earlier pins retain their previous checks.
+
+Standard 0.7.0 supplies the same [work summary](docs/guides/engineering-workflow.en.md#workflow.summary) to Codex and Claude, including for short questions. Use one summary in the reply language and respect strict output formats. During an explicit upgrade, compare with a fresh project and merge the summary link and context section into existing files. Existing pins stay in effect.
+
 역할 대신 작업 조건을 고른다. 주문 취소를 재시도할 때 DESIGN에서는 관심사의 분리와 멱등성을 검토한다. CHECK에서는 요청 순서, 최종 주문 상태, 결제 원장의 환불 횟수를 확인한다. CLI 검사만 통과했다면 환불은 **미확인**이다.
 
 Choose conditions by task. For cancellation retries, review separation of concerns and idempotency in DESIGN. In CHECK, inspect the request trace, final order state and refund count in the payment ledger. A passing CLI check alone leaves the refund **unverified**.
@@ -50,7 +62,20 @@ Starting with standard 0.3.0, general stage guidance also includes this review. 
 - `autodocs adopt` — 기존 프로젝트에 마커·문서를 만들고, 소스 파일의 계층 배치 계획(PROP-000)을 생성
 - `autodocs check` — `audit` 와 같으나 error 가 있으면 exit 1 (PR 게이트·hook 용). `--override <사유>` 는 긴급 탈출구
 - 종료 코드: 0 통과 · 1 위반 · 2 엔진/사용 오류
-- 검사 항목(C01~C11)과 문서 종류·갱신 규칙은 코드가 아니라 manifest 에 선언되어 있다
+- 검사 항목(C01~C12)과 문서 종류·갱신 규칙은 코드가 아니라 manifest 에 선언되어 있다
+
+### 검사 결과를 JSON으로 저장하기 / Save the report as JSON
+
+프로젝트 루트에서 실행한다. 기본 출력은 텍스트다. `check`와 `audit`은 모두 `--json`을 지원한다. Claude 시작 안내에는 CLI 명령과 플러그인 전용 실행 예시가 함께 들어간다.
+
+```sh
+autodocs check --json > check-result.json
+python3 -m json.tool check-result.json
+```
+
+같은 이름의 파일은 덮어쓴다. 표준 위반이 있으면 `check`는 JSON을 출력하고 종료 코드 1을 반환한다. 종료 코드 2는 실행 오류이므로 파일을 검사 결과로 사용하지 않는다.
+
+Run from the project root. Both `check` and `audit` default to text and support `--json`. Redirection replaces an existing file. A failed compliance check still produces JSON and exits with code 1. Exit code 2 indicates an execution error, so discard the output.
 
 ## 기술 스택
 
@@ -98,11 +123,11 @@ claude plugin validate ~/projects/autodocs      # plugin + marketplace 구조 �
 sh install.sh --dev ~/projects/autodocs         # 로컬 체크아웃을 marketplace 로 등록해 설치
 ```
 
-실세션 검증(Claude Code 2.1.270, `tests/contract/live-run.json`): `${CLAUDE_PLUGIN_ROOT}` 치환, SessionStart 주입, PostToolUse 조언, Stop 1회 알림 모두 확인됨. hooks.json 을 바꾸면 freshness 테스트가 재검증을 요구한다.
+이전 실세션 검증(Claude Code 2.1.270)에서 `${CLAUDE_PLUGIN_ROOT}` 치환, SessionStart 주입, PostToolUse 조언, Stop 1회 알림 모두 확인됨. hooks.json 을 바꾸면 freshness 테스트가 재검증을 요구한다.
 
 세션이 시작되면 SessionStart 훅이 `audit` 를 돌려 상태(new/legacy/partial/compliant)와 다음 행동을 컨텍스트로 주입한다.
 그 뒤 `/std-init`(신규), `/std-adopt`(기존), `/std-audit`, `/std-check` 를 쓴다. 작업 절차는 `standard-workflow` 스킬이 안내한다.
-`docs/**/*.md` 를 쓰면 PostToolUse 훅이 그 문서의 형식 문제만 조언하고(차단 없음), 턴이 끝날 때 Stop 훅이 error 가 남아 있으면 세션당 한 번 알린다.
+Markdown 파일을 작성하거나 수정하면 PostToolUse 훅이 그 문서의 형식 문제만 조언하고(차단 없음), 턴이 끝날 때 Stop 훅이 error 가 남아 있으면 세션당 한 번 알린다.
 
 ### Codex에서 사용
 
@@ -120,7 +145,7 @@ ln -s "$(pwd -P)/adapters/codex/adaca-workflow" "$HOME/.agents/skills/adaca-work
 <!-- artifact-upgrade -->
 ### 설치 갱신 / Upgrading an installation
 
-엔진 **0.3.0**과 Claude Code 플러그인 **0.3.0**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
+엔진 **0.7.0**과 Claude Code 플러그인 **0.7.0**이다. 플러그인은 기본 브랜치, 엔진 파일은 별도 발행 이력에서 공급 여부를 확인한다. 현재 설치한 마켓플레이스에서 위 갱신 명령을 실행한다. 프로젝트 범위 설치는 두 번째 명령에 `--scope project`를 붙인다. `claude plugin list --json`에서 설치 경로·버전·범위를 확인하고 새 세션에서 사용한다. 각 저장소의 엔진 릴리스에서 해시를 확인한 휠을 배포판별 가상환경에 `python -m pip install --upgrade <wheel>`로 설치한다. 릴리스 전에는 아래 개발 설치를 사용한다.
 
 Update the marketplace and plugin in their original scope. Check the default branch for plugin availability and the separate release history for engine artifacts. Check the installed version and path, then open a new session. Use a separate virtual environment and a verified wheel from the same repository for each edition. Keep existing project pins. [한국어](docs/adr/ADR-002.md) · [English](docs/adr/ADR-002.en.md)
 
@@ -355,12 +380,12 @@ pytest
 ```bash
 python -m tools.verify_release .
 uv build
-python -m tools.verify_release . --wheel dist/autodocs-0.3.0-py3-none-any.whl --sdist dist/autodocs-0.3.0.tar.gz
+python -m tools.verify_release . --wheel dist/autodocs-0.7.0-py3-none-any.whl --sdist dist/autodocs-0.7.0.tar.gz
 ```
 
 `verify_release`와 휠·소스 배포본 빌드는 같은 사전 검사를 실행한다. 기본판과 `standard/versions/index.yaml`에 등록된 이전 판의 문서 템플릿을 모두 렌더링한다. 조건부·선택 문서도 포함한다. 필수 제목이나 포인터의 `$context_path`가 빠지면 오류에 표시된 판과 템플릿을 확인한다.
 
-이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 원본에서는 `python -m tools.build_standard_index versions/0.1.0 versions/0.2.0`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
+이전 판을 동봉할 때는 [색인 생성기](tools/build_standard_index.py)로 보관본 경로를 지정한다. 원본에서는 `python -m tools.build_standard_index versions/0.1.0 versions/0.2.0 versions/0.3.0 versions/0.4.0 versions/0.5.0 versions/0.6.0`로 출력한 내용을 검토한 뒤 `standard/versions/index.yaml`에 저장한다. 기본판을 포함해 같은 `(edition, version)`을 두 번 등록할 수 없다. 중복은 해당 행을 정리하고, 지문이 다르면 원래 묶음을 복원한 뒤 다시 검사한다.
 
 <a id="edition-inputs"></a>
 ### 파생판 생성과 최종 커밋 검증 / Reviewed edition inputs
@@ -407,7 +432,7 @@ Compare the reported review hashes and tool commits. Treat dirty tool checkouts 
 autodocs --standard /path/to/original/standard --root /path/to/project check --json
 ```
 
-새 프로젝트는 표준 **0.3.0**을 사용한다. 원본 배포판에서는 0.2.0과 PR #5의 0.1.0 및 각 판의 한·영 가이드를 함께 제공한다. PR #4의 0.1.0은 지문이 달라 원본을 따로 지정해야 한다. 기존 마커는 자동 전환하지 않는다.
+새 프로젝트는 표준 **0.7.0**을 사용한다. 원본 배포판에서는 0.6.0, 0.5.0, 0.4.0, 0.3.0, 0.2.0과 PR #5의 0.1.0 및 각 판의 한·영 가이드를 함께 제공한다. PR #4의 0.1.0은 지문이 달라 원본을 따로 지정해야 한다. 기존 마커는 자동 전환하지 않는다.
 
 - [D-07 복구와 수동 전환](standard/DECISIONS.md#복구와-수동-전환)에서 원본 확보, 복사본 검증과 되돌리기 절차를 확인할 수 있다.
 - [ADR-001 한국어](docs/adr/ADR-001.md) · [English](docs/adr/ADR-001.en.md)에 배포판별 지원 범위와 두 원본 지문을 기록했다. 엔진·휠·플러그인 버전은 독립적으로 관리한다.
@@ -432,7 +457,7 @@ autodocs --standard /path/to/original/standard --root /path/to/project check --j
 | 요구사항 | `docs/requirements/requirements.md` | 엔진이 만족해야 하는 요구 |
 | 변경 이력 | `CHANGELOG.md` | 버전별 변경 |
 
-이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.3.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
+이 프로젝트는 자신이 정의한 AI Harness Engineering Standard v0.7.0 을 스스로 따른다 (`.standard/project.yaml`, `autodocs audit` → compliant).
 
 ## 영감을 받은 곳 / Inspiration
 

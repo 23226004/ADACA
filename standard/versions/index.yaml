@@ -7,3 +7,19 @@ versions:
   version: 0.2.0
   path: versions/0.2.0
   digest: 319f38461b9c13b3e0edadec81815f4a918d5abce4fef30b04a13ed28a3a326e
+- edition: adaca
+  version: 0.3.0
+  path: versions/0.3.0
+  digest: 1e28bbb169f12e98a573e5905d4a443c101994b1380d15af4c4d45ece3fcc5e4
+- edition: adaca
+  version: 0.4.0
+  path: versions/0.4.0
+  digest: fc8b56fc953fe33bcb93578ac76cb0bc3c0d1d30245cfd8ac31f7956a6b27043
+- edition: adaca
+  version: 0.5.0
+  path: versions/0.5.0
+  digest: 5c003e18a92344ae54b7c4fafcc90154d6c6dbeb6c3a85f2593896007b6fa7a2
+- edition: adaca
+  version: 0.6.0
+  path: versions/0.6.0
+  digest: c32809495ad292618c773d4d3fdcbe74818d30659d76d39b4c7f04cb5830c5a3

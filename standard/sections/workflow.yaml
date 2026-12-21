@@ -6,6 +6,30 @@ guides:
   principle: {ko: software-engineering-principles-catalog.md, en: software-engineering-principles-catalog.en.md}
   ui: {ko: ui-ux-design-principles.md, en: ui-ux-design-principles.en.md}
 
+# docs.root 아래의 기본 작업 폴더. 기존 프로젝트의 단계별 파일명은 유지한다.
+work_documents:
+  guide: workflow.documents
+  directory: tasks
+  title: "YYYY-MM-DD · NN · STAGE · Title"
+  ko: "단계 문서는 기존 관례가 없으면 `{path}`에 저장한다. 저장 직전 workflow --stage 단계명으로 next_title_prefix를 조회한다. 첫 줄은 `# {title}`이며 STAGE에는 실제 단계(PLAN, DESIGN, DO, CHECK, ANALYSIS)를 쓴다. 사용자 현지 날짜와 전체 문서의 당일 최대 순번 다음 값(01부터)을 사용한다. 수정·번역은 기존 날짜·순번·단계를 유지한다. 저장한 경로와 첫 H1을 다시 읽어 work_summary.documents에 사용한다. 선행 기록을 요청했거나 별도 결정 문서에 따라 구현하면, 종속 변경 전에 근거를 저장하고 다시 읽어 경로와 선택 내용을 확인한다. 유효한 기존 근거는 재사용한다. 저장·확인 실패 시 종속 변경을 보류한다. 사후 보고만 요청하면 선행 문서를 만들지 않는다. 통합 문서의 제목과 링크에는 주된 단계 하나만 쓴다."
+  en: "Default to `{path}` for stage documents unless the project has its own convention. Refresh next_title_prefix with workflow --stage before saving. Start with `# {title}`. Replace STAGE with PLAN, DESIGN, DO, CHECK or ANALYSIS. Use the user's local date and one more than the highest daily number across the documentation tree, starting at 01. Keep the date, number and stage on edits and translations. Reread the saved path and first H1 for work_summary.documents. When a prior record is requested or implementation depends on a separate decision document, save and reread the record to verify the path and decision before the dependent change. Reuse valid evidence. Hold the dependent change if saving or verification fails. Retrospective reports alone need no prior document. Use one primary stage in a combined record’s title and link."
+
+# 일반 질문과 도구 없이 답하는 경우에도 적용한다. 출력 언어 하나만 선택한다.
+work_summary:
+  guide: workflow.summary
+  ko:
+    instruction: "짧은 질문과 도구 없는 답변에도 결과를 먼저 적고, 마지막에 구분선(---) 뒤 **📊 ADACA 작업 요약**을 한 번만 붙인다. 해당하는 행만 한 줄씩 쓴다. JSON만 요청하는 등 엄격한 출력 형식은 그대로 지킨다."
+    used: "✅ 적용 — 단계 작업은 `단계 · 행동과 결과`로 쓴다. 일반 질문은 수행한 일만 적는다. 여러 단계는 실제 순서대로 맨 앞에 한 번 모은다. 보조 테스트와 재시도는 해당 단계에 포함한다. 단순 수정과 사후 보고는 DO만 쓴다. 기존 결정을 읽는 일은 구현 준비다. 확정 기록을 재사용해 수정하고 요청된 검증까지 하면 DO → CHECK다. 새 방법을 선택하고 수정·검증하면 DESIGN → DO → CHECK다. 설계용 사전 테스트는 DESIGN에 포함하고 기록 실패로 멈추면 DESIGN까지만 쓴다. 요청한 사전 검증이나 수정 여부를 가른 검사만 첫 CHECK로 센다. 예시 `CHECK → DO → CHECK · 실패를 확인하고 수정한 뒤 재검증했다.` 문서 수와 무관하게 분기와 재진입을 표시하고 실패와 미확인을 구분한다."
+    skipped: "⏭️ 생략 — 관련 작업을 생략한 경우에만 항목과 이유를 적는다."
+    documents: "📄 문서 — 이번에 저장을 확인한 새 문서와 수정 문서만 본문과 별개로 한 행에 모은다. 단계 문서마다 링크에 단계명을 표시한다. 확인한 H1에서 `# 날짜 · 순번 · `만 빼고 나머지를 링크 표시명에 그대로 복사한다. 회차와 제목 전체를 그대로 두고 제목 안의 ` · `도 보존한다. 예시 `[PLAN · 제목](경로)`. 발송 전에 각 표시명과 대상 파일을 대조한다."
+    next: "💡 다음 — 지정 단계에서 멈추거나 입력이 필요하면 `이어갈 단계명 · 필요한 행동이나 입력과 그 뒤 할 일`로 쓴다. 가장 먼저 필요한 행동을 고른다. 선택이나 자료가 필요하면 “무엇을 알려 주시면 제가 무엇을 하겠습니다”처럼 직접 요청하고 답을 받은 뒤의 행동까지 같은 행에 쓴다. 증상 미재현·근거 부족은 CHECK로 재현 자료부터 요청한다. 목표·범위는 PLAN, 방법·계약은 DESIGN, 확정된 변경은 DO, 원인·영향 판단은 ANALYSIS다. 요청 범위를 지키고 후속 작업이 없으면 생략한다."
+  en:
+    instruction: "Lead with the result, even for short questions and replies without tools. End with exactly one **📊 ADACA Work Summary** after a Markdown divider (---). Use one line per applicable row. Honor strict output formats such as JSON only."
+    used: "✅ Used — For staged work, use `STAGE · Action and result`. For simple questions, state only what you did. Group stage names first in execution order. Group supporting tests and retries with their stage. A simple fix with a retrospective report is DO only. Reading an existing decision is preparation for implementation. Reusing a decision for a fix with requested verification is DO → CHECK. Choosing a new method, fixing and verifying is DESIGN → DO → CHECK. Include design baseline tests in DESIGN. If saving the decision fails, end the sequence at DESIGN. Lead with CHECK only for a requested initial check or one that determines whether to fix. Example `CHECK → DO → CHECK · Reproduced the failure, fixed it and verified the result.` Preserve branches and returns regardless of document count. Distinguish failures from unverified outcomes."
+    skipped: "⏭️ Skipped — Include a relevant omission and its reason only when applicable."
+    documents: "📄 Documents — Link only verified new or updated records in one row even if linked earlier. For each stage document, include its stage in the link label. Copy each verified H1 verbatim after removing only `# date · number · `. Keep the round and the full title including any internal ` · `. Example `[PLAN · Title](path)`. Check each label and target against the saved file before replying."
+    next: "💡 Next — When stopping at the requested stage or waiting for input, use `next stage · Action or input needed and what follows`. Choose the first action needed. Ask directly for the choice or material needed and state what you will do with it in the same row. For missing evidence or an unreproduced issue, use CHECK and request reproduction details first. Use PLAN for scope, DESIGN for methods or contracts, DO for agreed changes and ANALYSIS for causes or impact. Stay within scope. Omit if there is no follow-up."
+
 stages:
   PLAN:
     verb: Align

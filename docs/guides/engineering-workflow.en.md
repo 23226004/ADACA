@@ -39,7 +39,7 @@ flowchart LR
 
 ## Where to save and how to title work documents
 
-Save new work documents **under `docs/` in the target workspace**. Inspect the target project's guidance and documentation layout before writing. Read reference material from the installed ADACA skill and choose output paths relative to the workspace where the task is being done.
+<a id="workflow.documents"></a>Save new work documents **under `docs/` in the target workspace**. Inspect the target project's guidance and documentation layout before writing. Read reference material from the installed ADACA skill and choose output paths relative to the workspace where the task is being done.
 
 | Document purpose | Default location |
 |---|---|
@@ -52,34 +52,76 @@ Save new work documents **under `docs/` in the target workspace**. Inspect the t
 
 Look for existing files of the same document type and follow the target project's directory and filename pattern. For example, if PLAN files use `docs/NN-<task>-plan.md`, advance the project's filename sequence and assign the daily H1 sequence separately. Update existing canonical documents in place. When there is no established pattern for the document type, keep its records together under one task folder, using names such as `docs/tasks/<task>/plan.md`, `design.md`, `check.md`, and `analysis.md`.
 
-Use **`YYYY-MM-DD · NN · Title`** for new document titles, for example `2026-12-10 · 07 · Order Cancellation Verification Plan`. Use the user's working time zone for the date. Just before saving, look across the workspace's `docs/` for titles with that date and use the next number after the highest one found. For Markdown, use the opening H1 as the title. Start at `01` on a new date. Translations of the same document share the date and number. Revisions keep the original date and number. Preserve identifiers such as `PROP-` and `ADR-` in the title.
+Start a stage document with **`# YYYY-MM-DD · NN · STAGE · Title`**. Use PLAN for goals and acceptance criteria, DESIGN for implementation choices, DO for work performed, CHECK for verification, and ANALYSIS for causes and decisions. For example, follow `# 2026-12-10 · 07 · PLAN · Order cancellation goals` with `# 2026-12-10 · 08 · DESIGN · Cancellation flow`. Keep iteration labels such as `DO 2`. General guides and reference documents retain their own titles. Use the user's working time zone for the date. Just before saving, look across the workspace's `docs/` for titles with that date and use the next number after the highest one found. For Markdown, use the opening H1 as the title. Start at `01` on a new date. Translations of the same document share the date and number. Revisions keep the original date and number. Preserve identifiers such as `PROP-` and `ADR-` in the title.
 
-Create the documents the task calls for, verify the saved paths and titles, and link to the files in the response.
+### When to record a decision first
+
+Follow this sequence if the user asks for the rationale first or asks you to implement the choice in a separate decision document.
+
+1. Record the alternatives, choice, rationale and affected work in the requested location. Reuse an existing decision if it still applies.
+2. Reread the record and verify its path, title and decision before starting any dependent change. Keep those edits sequential. Daily title numbers alone cannot prove execution order.
+3. If saving or verification fails, hold dependent edits. Check for an existing file before retrying. Update a changed decision before editing the affected work. Ask for a choice only when the user needs to decide.
+
+Simple fixes and retrospective reports alone need no prior file. If the user asks for a message first, send the message. Saving a record grants no permission to implement. Use one primary stage for a combined record’s title and link. Choose DO for changes made or CHECK for an assessment of results.
+
+### Saving and verifying documents
+
+Just before saving, run `autodocs workflow --tool codex --lang en --stage PLAN --json` or use `--tool claude` from the project root. Select the stage of the document and append the title to `work_documents.next_title_prefix`. Without a stage, `<STAGE>` is a placeholder. The suggested `work_documents.next_title_prefix` uses the machine’s local date. If the user’s working date differs, check the numbers for that date. This value does not reserve a number. After a concurrent write, query again and adjust only the new document.
+
+C12 checks the location and first-line H1 of Markdown task records and recognized stage filenames. It reports missing or unknown stages and conflicts such as DESIGN in `plan.md`. It detects duplicate numbers for a date across the documentation tree. Translations in the same directory differing only by a final `.ko` or `.en` must share their original date, number and applicable stage. Keep gaps in historical records. Run `autodocs check` and verify the actual file link after writing.
 
 ## ADACA Work Summary format
 
-Lead with the result and evidence that materially affects it. End the reply with one **📊 ADACA Work Summary** below a Markdown divider. Include each applicable row on one line.
+<a id="workflow.summary"></a>Lead with the result even for simple questions and replies without tools. End with exactly one **📊 ADACA Work Summary** below a Markdown divider. Honor strict output requests such as JSON only.
+
+Codex and Claude follow `workflow.work_summary` in the selected standard. Use the reply language and one line per applicable row. Update an existing summary in place.
 
 | Row | Content |
 |---|---|
-| ✅ Used | Main operations, ADACA stages, or checks actually performed |
-| ⏭️ Skipped | A relevant stage or check that was skipped, with the task-specific reason |
-| 📄 Documents | If you create or update a work document, include this row with a link to the saved file, even if the reply already links to it. |
-| 💡 Next | The next action or decision, the person responsible, or a ready-to-use prompt when useful |
+| ✅ Used | Use `STAGE · Action and result`. For ordinary questions, report the action alone. Distinguish failure from missing evidence. |
+| ⏭️ Skipped | A relevant omission and its reason. Report failed checks as results. |
+| 📄 Documents | Link only verified new or updated records. Even if linked earlier, group all stage links in one row using `[STAGE · Title](path)`. |
+| 💡 Next | Use `next stage · Action or input needed and what follows`. If input is needed, ask for the choice or material and explain what you will do with it in the same row. Omit when no work remains. |
 
-Include the rows that fit the task. Report verification failures as findings and put planned work under **Next**. Here is an example after cloning a repository and confirming its path.
+**Multi-stage work.** Use requested deliverables, independent checks and decisions that determine the next action to identify stages. Lead with the stage names alone, joined by `→` in execution order. Add one explanation after ` · `. Stage count can differ from document count. Group lookups, saves, supporting tests and retries with their stage. Separate independent flows with ` / `. Leave planned and skipped stages out of Used.
 
-> **📊 ADACA Work Summary**
->
-> - **✅ Used** Git clone and destination check
-> - **⏭️ Skipped** PLAN and DESIGN review · repository clone request
-> - **💡 Next** When you start feature work, ask for a PLAN for the feature you want to add.
+| Request and work performed | Stages in Used |
+|---|---|
+| Made a one-line fix and ran supporting tests. | `DO` |
+| Fixed the specified function and documented only the change afterward. | `DO` |
+| Read an agreed decision, implemented it and performed the requested verification. | `DO → CHECK` |
+
+Reading an existing decision is preparation for implementation. Include DESIGN when changed conditions require a new decision.
+
+- For “fix it if broken and verify again”, use CHECK → DO → CHECK if a failure triggered the fix. Stop at CHECK if it passed initially.
+- For “choose a method, fix and verify”, use DESIGN → DO → CHECK. Baseline tests informing the design belong to DESIGN. Count an initial CHECK only if requested or if it determines whether to fix. If saving the decision fails, stop at DESIGN and list deferred changes and verification under Skipped.
+- For “investigate only if a check fails”, use CHECK → ANALYSIS on failure. When investigating a report, distinguish findings from hypotheses and stay within the authorized scope.
+
+**Link labels.** Read the first H1 of each saved file. Remove only `# date · number · ` and copy the rest verbatim. Preserve the round and any middle dots in the title. Compare each label and target path with the corresponding file before replying.
+
+A single record can cover both checks and the fix. For a file starting with `# 2026-12-21 · 02 · DO 2 · Overbooking · Display fix`, the response looks like this.
+
+```markdown
+Overbooked events now show zero available seats.
+
+---
+**📊 ADACA Work Summary**
+
+✅ Used — CHECK → DO → CHECK · Reproduced one failure, corrected the display and reran the same three tests. All passed.
+📄 Documents — [DO 2 · Overbooking · Display fix](docs/tasks/remaining-seats/do.md)
+```
 
 ## Tell the user what happens next
 
 When stopping at the requested stage or waiting for user input, use **Next** to state the next stage and action. Ask the user directly for the decision or material needed, including any available choices. If someone else owns the decision, ask the user to share that person's answer. Explain what the answer enables. ADACA continues work within the authorized scope and reports the outcome and evidence when the requested work is complete.
 
-> **Next · DESIGN** — Tell me whether approvals are limited to team leads or also available to designated staff. I’ll use your answer to define what the approval screen shows and which authorization scenarios to verify.
+The CLI's `next` is a suggestion at lookup time. Use the actual outcome and [completion criteria](#workflow.completion). Return to PLAN for a changed goal, DESIGN for unresolved responsibilities or contracts, DO for an agreed change awaiting implementation, or CHECK for missing evidence. Avoid requesting extra approval for completed work.
+
+> 💡 Next — PLAN · Please choose a seat count or percentage for the alert threshold and tell me how to display the alert. I will outline boundary cases and acceptance criteria.
+
+> 💡 Next — DESIGN · Tell me whether other calculations use the excess booking count so I can choose where to apply the zero floor.
+
+> 💡 Next — CHECK · Please share the capacity, booking count and displayed value so I can reproduce the issue.
 
 ## PLAN
 

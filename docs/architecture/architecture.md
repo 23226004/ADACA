@@ -12,7 +12,7 @@ flowchart LR
     Templates[(standard/templates)]
     CLI[cli.py]
     F[features\ninit · adopt · audit · report]
-    Checks[features/checks\nC01~C11 레지스트리]
+    Checks[features/checks\nC01~C12 레지스트리]
     P[platform\nfs.scan · yaml_io · standard · imports]
     F0[foundation\nSnapshot · Finding · Profile · State]
     Proj[(대상 프로젝트)]
@@ -100,10 +100,10 @@ sequenceDiagram
 
 | 영역 | 규칙을 바꾸는 위치 | 적용 대상 |
 |---|---|---|
-| [docs](../../standard/sections/docs.yaml) | `types`의 경로·조건·제목·템플릿·색인 설명 | 문서 생성, 상대 링크, C01·C02·C06~C08·C10, C11의 컨텍스트 경로 |
+| [docs](../../standard/sections/docs.yaml) | `types`의 경로·조건·제목·템플릿·색인 설명 | 문서 생성, 상대 링크, C01·C02·C06~C08·C10, C11의 컨텍스트 경로, C12의 문서 루트 |
 | [structure](../../standard/sections/structure.yaml) | `presets.*.layer_dirs`, 계층 책임과 의존성, 별도 디렉터리와 비문서 파일 | 계층 생성, 도입 계획, C03~C05 |
 | [compliance](../../standard/sections/compliance.yaml) | 마커, 도입 계획 경로, 상태, 검사 선언 | 프로필 선택, 검사 연결과 결과 판정 |
-| [workflow](../../standard/sections/workflow.yaml) | 단계, 동작 ID, 조건별 가이드와 완료 기준 | [가이드 색인](../../src/autodocs/platform/guides.py), [단계 조회](../../src/autodocs/features/workflow.py), 두 도구의 스킬 |
+| [workflow](../../standard/sections/workflow.yaml) | 단계, 작업 문서·요약, 동작 ID, 조건별 가이드와 완료 기준 | [가이드 색인](../../src/autodocs/platform/guides.py), [단계 조회](../../src/autodocs/features/workflow.py), 두 도구의 스킬 |
 | [adapters](../../standard/sections/adapters.yaml) | 도구별 포인터 경로와 제공 기능 | 포인터 생성, C11, 플러그인 계약 검사 |
 
 `schema_version`이 없는 기존 단일 파일도 같은 여덟 키와 템플릿 루트 `_dir`로 읽는다. 원본 경로는 진단용으로 따로 보관한다. 문서와 `top_level`의 경로·필수 여부가 같거나 `layers[].dir`가 generic 프리셋의 해당 경로와 같으면 이전 중복을 합친다. 충돌은 양쪽 선언을 표시해 거부한다. 형식 2에서는 중복을 허용하지 않는다.
@@ -123,6 +123,9 @@ sequenceDiagram
 ### 단계별 근거와 배포판 검증
 
 1. `workflow` 명령은 대상 프로젝트가 채택한 표준을 선택한다. PLAN의 읽을 문서는 해당 버전의 `docs.types`에서 찾는다. 동작 ID는 허용 목록으로 확인하고 안내에만 쓴다.
+   `workflow.work_documents`는 문서 루트 아래의 기본 폴더와 제목 형식, 한·영 안내를 제공한다. [작업 문서 모듈](../../src/autodocs/features/work_documents.py)이 같은 규칙으로 C12와 현재 날짜의 다음 번호를 계산한다. 작업 문서 제목에 STAGE를 선언한 표준에서는 선택한 단계로 제목 앞부분과 기본 파일명을 만들고 저장 후 첫 H1과 파일명, 번역본의 단계를 대조한다. SessionStart는 검사에 사용한 스냅샷을 재사용한다. 단계 조회 시 번호를 다시 계산하며 저장 뒤 중복을 확인한다. 파일 생성 시점이나 번호를 별도 저장하지 않는다.
+   선행 기록이 필요한 경우 스킬을 사용하는 작업자가 선택한 판의 지시에 따라 저장·확인 후 종속 편집을 진행한다. C12는 파일 상태를 검사한다. 실행 순서와 응답은 실제 작업 기록으로 별도 검증한다. 요약의 단계 흐름은 파일 수와 독립적이며, CLI의 `next`는 결과를 알기 전의 안내다.
+   `workflow.work_summary`는 한·영 출력 지시와 적용·생략·문서·다음 행을 정의한다. CLI는 요청한 언어로, 새 프로젝트 컨텍스트와 Claude의 SessionStart는 첫 질문 전에 두 언어로 전달한다. 포인터의 항목 이름도 같은 선언에서 생성한다. 스킬은 응답 언어 하나를 선택한다. Stop 훅은 기존 검사 결과 알림에만 사용한다.
 2. [단계별 가이드](../guides/applying-engineering-principles.md)의 조건·질문·근거에 [지도](../guides/software-engineering-principles-map.md)의 갈래와 [목록](../guides/software-engineering-principles-catalog.md)의 정의를 연결한다. `retry`를 고르면 `review.retry.design`이 `map.soc`와 `map.retry`를 거쳐 `principle.soc`와 `principle.idempotency`를 가리킨다. 업무 증거 판정은 담당자가 맡는다.
 3. 소스와 플러그인은 `docs/guides/`, 휠은 `autodocs/guides/`, 이전 표준은 자체 `guides/`에서 읽는다. [휠 빌드](../../hatch_build.py)는 한·영 ID와 연결을 확인한 뒤 언어별 `ID → 파일#앵커` 색인을 생성한다. 실행 시 색인과 실제 항목을 대조한다. 잘못된 고정 지문은 버전 선택에서 차단한다. 버전 선택에 성공했어도 가이드가 없으면 해당 검토는 미확인이다.
 4. [파생판 준비](../../tools/prepare_edition.py)는 원본 식별자와 지문을 기록하고 전용 UI 가이드 및 그 참조를 제외한다. 소프트웨어 DESIGN은 유지한다. [배포 검증](../../tools/verify_release.py)은 배포판마다 선언·스킬·명령·훅·설치 자료를 대조한다. `--upstream`은 [검토 입력](../../tools/edition_inputs.py)과 최종 Git 커밋을 받아 공통 파일의 경로·역할·모드·내용을, `--wheel`은 휠 내부 파일과 색인을 비교한다. 단독 빌드 검사는 다른 저장소 없이 실행한다. 원본 대조에는 두 저장소와 외부 SQLite 이력이 필요하다.
@@ -202,4 +205,4 @@ CLI와 훅은 같은 [프로젝트 로더](../../src/autodocs/features/project.p
 - L3: `src/autodocs/customization/` (현재 비어 있음)
 
 ---
-표준: AI Harness Engineering Standard v0.3.0
+표준: AI Harness Engineering Standard v0.7.0

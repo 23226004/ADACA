@@ -10,7 +10,7 @@
 
 ## 현재 상태
 
-- 단계: 개발. 엔진 0.3.0과 Claude Code 플러그인 0.3.0은 독립 채널로 공급한다. 플러그인은 기본 브랜치, 엔진은 발행처의 파일과 확인된 원장 이력을 기준으로 한다. 과거 0.1.0 실세션 기록과 이번 격리 설치 검증을 구분한다.
+- 단계: 개발. 엔진 0.7.0과 Claude Code 플러그인 0.7.0은 독립 채널로 공급한다. 플러그인은 기본 브랜치, 엔진은 발행처의 파일과 확인된 원장 이력을 기준으로 한다. 과거 0.1.0 실세션 기록과 이번 격리 설치 검증을 구분한다.
 - [ADR-002](../adr/ADR-002.md)에 따라 엔진은 `pyproject.toml`의 `project.version`, 플러그인은 `.claude-plugin/plugin.json`의 `version`에서 관리한다. 설치 변경은 각 저장소의 직전 배포 기록과 비교한다.
 - [ADR-003](../adr/ADR-003.md)에 따라 배포 경로는 [파일 선택 규칙](../../tools/release_files.py)에서 관리한다. 게시 전에는 [고정 커밋 빌드와 재검증](../../README.md)을 모두 통과해야 한다. 작업 폴더를 기준으로 한 검사는 개발용이다.
 - [ADR-004](../adr/ADR-004.md)에 따라 동일한 입력 목록에서 엔진과 플러그인의 v2 지문을 계산한다. 승인된 직전 공급 커밋을 채널별 외부 이력에서 확인한다. 기존 발행 파일은 교체하지 않는다.
@@ -18,7 +18,7 @@
 - [엔진 최초 발행](../../README.md#first-engine)은 기존 플러그인과 미발행 결정 원본을 함께 확인한다. 원장에는 확인된 채널만 공급으로 기록한다. 같은 공동 기록의 플러그인 공급을 확인한 뒤 첫 엔진을 승인한다. 미확정 시도는 대사 전까지 재실행하지 않는다. 최초 설치·재설치에는 보관 휠을 사용한다. 복원 사본은 독립 보관한 원장 지문과 대조한다.
 - [ADR-006](../adr/ADR-006.md)의 파생판 생성과 최종 커밋 검사는 [같은 외부 검토 입력](../../README.md#edition-inputs)과 대상의 읽기 전용 SQLite 공급 이력을 사용한다. 원본과 대상의 표준, 엔진과 플러그인 목표를 별도로 대조한다. 대상 고유 문서와 보관본을 보존하고 최종 커밋에서 원본 자료도 대조한다. [설치 검사](../../README.md#installation-paths)는 `--scope both`로 두 범위를 검사하며 동일 실행·동일 조건의 휠 결과만 공유한다. 공급 전에는 `--release-record`로 발행할 휠까지 대조한다.
 - [ADR-007](../adr/ADR-007.md)에 따라 공통 도구는 검토한 [선택 규칙](../../tools/prepare_edition.py)에 등록한다. 생성 전 원본의 미등록 경로와 대상의 파일 유실을 차단하고 임시 결과와 최종 후보를 각각 대조한다. 후보 커밋 검사는 `tools.verify_release --upstream`을 사용한다.
-- 표준 버전: 0.3.0 (형식 2). 자체 마커는 기본판의 배포판·버전·지문에 고정한다. 기존 프로젝트는 [ADR-001](../adr/ADR-001.md)과 [D-07 복구 절차](../../standard/DECISIONS.md#복구와-수동-전환)에 따라 수동 전환한다.
+- 표준 버전: 0.7.0 (형식 2). 자체 마커는 기본판의 배포판·버전·지문에 고정한다. 기존 프로젝트는 [ADR-001](../adr/ADR-001.md)과 [D-07 복구 절차](../../standard/DECISIONS.md#복구와-수동-전환)에 따라 수동 전환한다.
 
 ## 기술 스택
 
@@ -45,7 +45,19 @@
 
 파일로 작성하는 작업 문서는 [작업 문서 저장 위치와 제목](../guides/engineering-workflow.md#작업-문서-저장-위치와-제목)을 따른다.
 
+### 작업 요약
+
+일반 질문과 도구 없는 답변도 결과를 먼저 적고 구분선 뒤에 **📊 ADACA 작업 요약** 또는 **📊 ADACA Work Summary**를 응답 언어로 한 번만 붙인다. [공통 표준](../../standard/sections/workflow.yaml)의 `workflow.work_summary`와 [한글 가이드](../guides/engineering-workflow.md#workflow.summary)를 따른다. 실제 적용 내용, 관련된 생략 사유, 작성·갱신한 문서 링크, 필요한 다음 행동을 해당하는 행에만 적는다. JSON 전용 등 엄격한 출력 형식을 지킨다. 보조 테스트와 사후 기록은 해당 단계에 포함한다. 사용자 입력이 필요하면 다음 단계, 요청할 내용과 답을 받은 뒤 할 일을 한 행에 쓴다.
+
+### 작업 문서
+
+[workflow.work_documents] `docs/tasks/<task>/<stage>.md`가 기본이며 기존 파일명 규칙은 유지한다. 작업 전에 선택한 판의 선행 기록 조건을 확인한다. 저장 직전에 `.venv/bin/autodocs workflow --tool codex --lang ko --stage PLAN --json`에서 PLAN을 해당 단계로 바꿔 `work_documents.next_title_prefix`를 확인한다. 첫 줄은 `# YYYY-MM-DD · NN · 단계 · 제목`으로 쓴다. 단계는 PLAN, DESIGN, DO, CHECK, ANALYSIS 중 하나다. 요약 링크에는 `work_summary.documents`에 따라 저장한 첫 H1에서 `# 날짜 · 순번 · `만 빼고 회차와 제목 전체를 그대로 옮긴다. 수정·번역은 원래 번호와 단계를 유지한다. 저장한 경로와 제목을 확인하고 C12를 포함해 검사한다.
+
+### 실행과 검증
+
 로컬 개발 가상환경이 있으면 `.venv/bin/autodocs audit`과 `.venv/bin/autodocs check`로 검사한다. 설치된 `autodocs` 명령도 사용할 수 있다.
+
+검사 결과를 JSON으로 저장할 때는 `.venv/bin/autodocs check --json > check-result.json`을 사용한다. Claude 시작 훅은 [CLI](../../src/autodocs/cli.py)와 명령·옵션 이름을 공유하며 플러그인 설치 경로에 맞는 실행 예시를 전달한다.
 
 `autodocs workflow --tool codex --lang ko --context retry --json`으로 단계·원칙·근거를 조회한다. 일반 작업에서는 `--context retry`를 생략한다. 새 계층·의존성·절차의 도입을 검토할 때는 `--context overengineering`으로 단순한 대안과 비교하고 판단 근거를 기록한다. [단계별 가이드](../guides/applying-engineering-principles.md)와 [지도](../guides/software-engineering-principles-map.md)의 항목 ID는 한·영 양쪽에 유지한다.
 
@@ -70,7 +82,7 @@
 | 마커 | `.standard/project.yaml`. 프로필과 채택 버전을 보관한다. 신규 마커는 배포판과 SHA-256 지문을 포함한다. |
 | StandardRef | 한 명령에서 선택한 배포판·버전·지문. [D-07](../../standard/DECISIONS.md#d-07-표준-버전-관리)의 복구 절차를 따른다. |
 | 상태 | new(마커·코드 없음) / legacy(마커 없음, 코드 있음) / partial(마커 있음, 위반) / compliant |
-| check | manifest `compliance.checks` 의 한 항목 (C01~C11). Snapshot 을 받아 Finding 목록을 돌려주는 순수 함수 |
+| check | manifest `compliance.checks` 의 한 항목 (C01~C12). Snapshot 을 받아 Finding 목록을 돌려주는 순수 함수 |
 | preset | 언어·프레임워크별 계층 디렉터리 배치와 import 해석 규칙 (`structure.presets`: layer_dirs, import_roots, aliases, entry_dirs) |
 | 포인터 파일 | CLAUDE.md / AGENTS.md / GEMINI.md. 규칙 본문 없이 project-context 를 가리키기만 함 |
 | adopt | 기존 프로젝트에 마커·문서·계층 디렉터리를 만들고 계층 배치 계획서를 내는 명령 |
@@ -79,7 +91,7 @@
 
 | 항목 | 상태 | 비고 |
 |---|---|---|
-| 엔진 골격 (init/adopt/audit/check, C01~C11) | 완료 | [표준 실행 전 검증과 심각도 적용](../requirements/requirements.md#req-005-표준을-코드에-하드코딩하지-않음) · [CLI 회귀 테스트](../../tests/unit/test_standard_execution.py) |
+| 엔진 골격 (init/adopt/audit/check, C01~C12) | 완료 | [표준 실행 전 검증과 심각도 적용](../requirements/requirements.md#req-005-표준을-코드에-하드코딩하지-않음) · [CLI 회귀 테스트](../../tests/unit/test_standard_execution.py) |
 | PROP-001 리뷰 수정 1~5단계 + 재검증 4회 | 완료 | `docs/proposals/PROP-001-engine-review.md` |
 | 문서 템플릿 11종 | 완료 | `standard/templates/` |
 | Claude Code 플러그인 (commands 4·skill 1·hooks 3) | 제공 | 기존 세션 기록은 `tests/contract/live-run.json`에 있다. 단계 조회는 [계약 테스트](../../tests/contract/test_workflow_release.py)로 확인한다. hooks.json 변경 시 재검증한다. |
@@ -88,4 +100,4 @@
 | 표준 결정 D-02, D-06, D-08~D-10 | 일부 열림 | D-10의 완료·재검토 기준을 구현했다. 조직별 승인 기준은 열려 있다. |
 
 ---
-표준: AI Harness Engineering Standard v0.3.0
+표준: AI Harness Engineering Standard v0.7.0

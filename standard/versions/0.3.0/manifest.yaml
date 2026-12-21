@@ -1,0 +1,71 @@
+# AI Harness Engineering Standard — 표준의 진입점
+# 경로는 이 파일의 디렉터리를 기준으로 해석한다. [D-xx]는 DECISIONS.md 참조.
+# schema_version은 파일 형식, standard.version은 규칙 묶음의 버전이다.
+schema_version: 2
+sections:
+  docs: sections/docs.yaml
+  structure: sections/structure.yaml
+  compliance: sections/compliance.yaml
+  workflow: sections/workflow.yaml
+  adapters: sections/adapters.yaml
+
+standard:
+  name: AI Harness Engineering Standard
+  edition: adaca
+  version: 0.3.0
+  # 같은 배포판에서 지원을 약속한 이전 판의 원본 지문. 색인은 실제 파일에서 생성한다.
+  supported_versions:
+    "0.2.0": 319f38461b9c13b3e0edadec81815f4a918d5abce4fef30b04a13ed28a3a326e
+    "0.1.0": 24b58d1eb6e36431b0ffc47f63858f5752296bd0791b36d15f1f6c669c155907
+  source_docs:                        # 근거 문서 (사람용)
+    - ref/업무 표준화 제안서 초안 (1).md
+    - ref/AI_Harness_Engineering_Documentation_Standard.md
+    - ref/AI_Harness_Engineering_Project_Structure_Standard.md
+  principles:
+    - 사람은 요구사항과 변경 의도를 정의하고, AI는 구현과 함께 문서를 최신 상태로 유지한다.
+    - 변경 영향이 있는 문서만 갱신한다. 문서를 무조건 생성하지 않는다.
+    - 코드와 문서는 같은 PR 에서 함께 변경한다.
+    - 구조(Architecture, ERD)는 Mermaid, API 는 OpenAPI 를 SSOT 로 사용한다.
+    - 중요한 결정은 ADR 로 이유와 대안을 함께 남긴다.
+    - 문서는 현재 상태를 표현한다. 과거는 ADR / Changelog / Git history 에서 추적한다.
+
+# -----------------------------------------------------------------------------
+# 1. 프로젝트 프로필
+#    프로젝트가 자기 특성을 선언하는 항목. init 시 질문으로 채우고
+#    .standard/project.yaml 에 저장된다. 조건부 문서/구조는 이 값으로 판정한다.
+# -----------------------------------------------------------------------------
+project_profile:
+  schema:
+    name:            { type: string,  required: true }
+    kind:            { type: enum,    required: true,
+                       values: [cad-addon, web, desktop, cli, ai-agent, library, service] }
+    language:        { type: enum,    required: true,
+                       values: [python, csharp, typescript, java, mixed] }
+    has_api:         { type: bool,    default: false }   # → docs.api 필수 여부
+    has_database:    { type: bool,    default: false }   # → docs.database 필수 여부
+    layout_preset:   { type: string,  default: generic } # → structure.presets 중 하나 [D-02]
+    standard_version: { type: string, required: true }  # D-07. 선택한 표준의 정확한 버전
+    standard_edition: { type: string }                 # 이전 마커에서는 생략 가능
+    standard_digest:  { type: string }                 # 신규 마커의 SHA-256 지문
+
+# -----------------------------------------------------------------------------
+# 1b. 스캔 정책 — 엔진이 파일 시스템을 볼 때의 규칙 (코드에 기본값 없음)
+# -----------------------------------------------------------------------------
+scan:
+  skip_dirs: [.git, node_modules, __pycache__, .venv, venv, dist, build, .mypy_cache, .pytest_cache, bin, obj, .svelte-kit]
+  source_ext:                          # 확장자 → 언어. C05 는 여기 있는 언어만 해석한다
+    .py: python
+    .cs: csharp
+    .ts: typescript
+    .tsx: typescript
+    .js: typescript
+    .jsx: typescript
+    .mjs: typescript
+    .cjs: typescript
+    .svelte: typescript
+    .vue: typescript
+    .java: java                        # 해석기 미구현 → C05 가 INFO 로 보고
+    .go: go
+    .rs: rust
+  keep_file: .gitkeep                  # init 이 빈 디렉터리에 두는 파일
+  index_files: [index.ts, index.js, __init__.py]   # 디렉터리 import 해석 시 존재 확인에 쓰는 파일

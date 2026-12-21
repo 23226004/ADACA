@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from autodocs.features import checks, project, state
-from autodocs.foundation import Context, Finding, Report, Severity, State
+from autodocs.foundation import Context, Finding, Report, Severity, Snapshot, State
 from autodocs.platform import fs
 
 
@@ -12,7 +12,7 @@ def run(manifest: dict, root: Path) -> Report:
     return execute(project.load(manifest, root))
 
 
-def execute(target: project.Project) -> Report:
+def execute(target: project.Project, *, snapshot: Snapshot | None = None) -> Report:
     manifest = target.manifest
     bound = checks.bind(manifest)
     c = manifest["compliance"]
@@ -20,7 +20,7 @@ def execute(target: project.Project) -> Report:
     if target.marker_error:
         problem = Finding(c00, Severity.ERROR, target.marker_error, c["marker"]["path"])
         return Report(State.PARTIAL, (problem,), c["states"]["partial"]["next"])
-    snap = fs.scan(target.root, manifest["scan"])
+    snap = snapshot or fs.scan(target.root, manifest["scan"])
     findings = [Finding(c00, Severity.ERROR, f"디렉터리를 읽을 수 없음: {d}", d) for d in snap.errors]
     ctx = Context(manifest=manifest, snapshot=snap, profile=target.profile)
     findings += checks.run_all(ctx, bound)

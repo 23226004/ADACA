@@ -1,6 +1,8 @@
 """ADR-001 — 실제 배포본의 지원 지문, 자체 마커, 사용자 프로젝트의 전환·복구 계약."""
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -64,6 +66,25 @@ def test_old_checkout_pin_is_valid_for_a_project_but_not_for_release(upstream, c
     assert run(capsys, base, root, "workflow", "--tool", "codex", "--json")["version"] == old.version
     with pytest.raises(ManifestInvalid, match="자체 마커 standard_version"):
         verify_release.verify(root)
+
+
+def test_030_pins_keep_their_original_session_and_workflow(upstream, tmp_path, capsys):
+    base, _ = upstream
+    archive = base / "versions/0.3.0"
+    root = tmp_path / "pinned"
+    root.mkdir()
+    run(capsys, archive, root, "init", *ARGS)
+    before = tree(root)
+    assert yaml_io.load(root / MARKER)["standard_digest"] == (
+        "1e28bbb169f12e98a573e5905d4a443c101994b1380d15af4c4d45ece3fcc5e4")
+    for tool in ("codex", "claude"):
+        view = run(capsys, base, root, "workflow", "--tool", tool, "--json")
+        assert view["version"] == "0.3.0" and "work_summary" not in view
+        assert Path(view["guide_root"]) == archive / "guides"
+    hook = subprocess.check_output([sys.executable, str(ROOT / "hooks/session_start.py")],
+                                   input=json.dumps({"cwd": str(root)}), text=True)
+    assert "adaca 0.3.0" in hook and "workflow.work_summary" not in hook
+    assert run(capsys, base, root, "check", "--json")["ok"] and tree(root) == before
 
 
 def test_020_projects_keep_their_own_workflow(upstream, tmp_path, capsys):
@@ -212,9 +233,27 @@ def test_explicit_migration_and_rollback_in_a_copy(upstream, tmp_path, capsys):
     assert {k for k in snapshot if migrated[k] != snapshot[k]} == labels | {MARKER}
     fresh = tree(new)
     assert migrated.keys() == fresh.keys()
-    assert {k for k in fresh if fresh[k] != migrated[k]} == {"CHANGELOG.md"}
+    # 마커만 옮기면 사용자 문서에는 새 요약 지시가 없다. 기존 내용은 그대로 두고
+    # 신규 템플릿에서 추가된 요약 구간만 검토해 복사한 뒤 다시 비교한다.
+    pointers = {"AGENTS.md", "CLAUDE.md", "GEMINI.md"}
+    context = "docs/context/project-context.md"
+    for name in pointers | {context}:
+        source = (new / name).read_text(encoding="utf-8")
+        path = trial / name
+        original = path.read_text(encoding="utf-8")
+        boundary = "\n## 용어집" if name == context else "\n작업 절차"
+        before, separator, after = original.partition(boundary)
+        assert separator and source.startswith(before) and source.endswith(separator + after)
+        block = source[len(before):-len(separator + after)]
+        if name == context:
+            assert block.startswith("\n### 작업 요약\n") and "workflow.work_summary" in block
+        else:
+            assert "project-context.md#작업-요약" in block and "✅ 적용" in block
+        path.write_text(before + block + separator + after, encoding="utf-8")
+    upgraded = tree(trial)
+    assert {k for k in fresh if fresh[k] != upgraded[k]} == {"CHANGELOG.md"}
     assert run(capsys, base, trial, "check", "--json") == expected
-    for name in labels | {MARKER}:
+    for name in labels | pointers | {MARKER}:
         shutil.copyfile(old / name, trial / name)
     assert tree(trial) == snapshot == tree(old)
     assert run(capsys, base, trial, "check", "--json") == expected

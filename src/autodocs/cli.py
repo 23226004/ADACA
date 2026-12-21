@@ -20,7 +20,12 @@ from pathlib import Path
 
 from autodocs.features import adopt, audit, init, layout, profile as profile_mod, project, report, workflow
 from autodocs.foundation import AutodocsError, safe_path
-from autodocs.platform import guides, standard
+from autodocs.platform import fs, guides, standard
+
+# Claude 시작 안내와 실제 인자 등록이 같은 명령·옵션 이름을 사용한다.
+AUDIT_COMMAND = "audit"
+CHECK_COMMAND = "check"
+JSON_OPTION = "--json"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -47,9 +52,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--standard", type=Path, default=None, help="standard/ 디렉터리 (기본: 자동 탐색)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    for name, strict in (("audit", False), ("check", True)):
+    for name, strict in ((AUDIT_COMMAND, False), (CHECK_COMMAND, True)):
         s = sub.add_parser(name)
-        s.add_argument("--json", action="store_true")
+        s.add_argument(JSON_OPTION, dest="json", action="store_true", help="검사 결과를 JSON으로 표준 출력에 기록")
         if strict:
             s.add_argument("--override", metavar="REASON", default=None,
                            help="위반이 있어도 exit 0. 사유가 출력에 남는다 (긴급 탈출구)")
@@ -70,7 +75,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--lang", default="ko", choices=guides.LANGUAGES)
     s.add_argument("--context", help="작업자가 선택한 검토 조건")
     s.add_argument("--stage", choices=guides.STAGES)
-    s.add_argument("--json", action="store_true")
+    s.add_argument(JSON_OPTION, dest="json", action="store_true")
     s.set_defaults(func=_cmd_workflow)
     return p
 
@@ -78,7 +83,9 @@ def _parser() -> argparse.ArgumentParser:
 def _cmd_workflow(args, target: project.Project) -> int:
     if target.marker_error:
         raise AutodocsError(target.marker_error)
-    view = workflow.describe(target.manifest, args.tool, args.lang, args.context, args.stage)
+    model = target.manifest
+    snapshot = fs.scan(target.root, model["scan"]) if "work_documents" in model["workflow"] else None
+    view = workflow.describe(model, args.tool, args.lang, args.context, args.stage, snapshot=snapshot)
     print(json.dumps(view, indent=2, ensure_ascii=False) if args.json else workflow.text(view))
     return 0
 

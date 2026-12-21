@@ -34,6 +34,14 @@ $layer_dirs
 $context_notes
 - 작업 시작: `autodocs audit` · 작업 종료: `autodocs check` 통과.
 
+### 작업 요약
+
+$work_summary
+
+### 작업 문서
+
+$work_documents
+
 ## 용어집
 
 | 용어 | 정의 |

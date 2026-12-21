@@ -1,0 +1,72 @@
+# 단계별 읽을 위치와 동작 ID. 점검 질문과 인계 기준은 한·영 가이드가 소유한다.
+guides:
+  workflow: {ko: engineering-workflow.md, en: engineering-workflow.en.md}
+  review: {ko: applying-engineering-principles.md, en: applying-engineering-principles.en.md}
+  map: {ko: software-engineering-principles-map.md, en: software-engineering-principles-map.en.md}
+  principle: {ko: software-engineering-principles-catalog.md, en: software-engineering-principles-catalog.en.md}
+  ui: {ko: ui-ux-design-principles.md, en: ui-ux-design-principles.en.md}
+
+stages:
+  PLAN:
+    verb: Align
+    actions: [read_context, audit, scope]
+    read: [readme, project_context, requirements, architecture]
+    read_related: [adr]
+    guide: workflow.plan
+    reviews: [review.plan]
+  DESIGN:
+    verb: Design
+    actions: [define_contract, design_tests]
+    guide: workflow.design
+    reviews: [review.design]
+  DO:
+    verb: Act
+    actions: [implement, test, update_docs]
+    # structure.change_resolution_order 순서로 구현하고 docs.types의 update_triggers를 확인한다.
+    guide: workflow.do
+    reviews: [review.do]
+  CHECK:
+    verb: Check
+    actions: [test, check, verify_evidence]
+    guide: workflow.check
+    reviews: [review.check]
+  ANALYSIS:
+    verb: Analyze
+    actions: [assess, handoff]
+    # 해당 시 PR 작성, 병합 후 changelog 갱신, 배포 시 release_note와 project_context 갱신
+    guide: workflow.analysis
+    reviews: [review.analysis]
+
+# 작업자가 선택하는 조건. API 사용 여부나 직무만으로 선택하지 않는다.
+contexts:
+  overengineering:
+    condition: review.overengineering
+    stages:
+      PLAN:     {review: review.overengineering.plan,     branches: [map.simplicity]}
+      DESIGN:   {review: review.overengineering.design,   branches: [map.simplicity]}
+      DO:       {review: review.overengineering.do,       branches: [map.simplicity]}
+      CHECK:    {review: review.overengineering.check,    branches: [map.simplicity]}
+      ANALYSIS: {review: review.overengineering.analysis, branches: [map.simplicity]}
+    evidence: [current_requirement, simpler_alternative, verification_result, decision]
+  retry:
+    condition: review.retry
+    stages:
+      PLAN:     {review: review.retry.plan,     branches: [map.retry]}
+      DESIGN:   {review: review.retry.design,   branches: [map.soc, map.retry]}
+      DO:       {review: review.retry.do,       branches: [map.soc, map.retry]}
+      CHECK:    {review: review.retry.check,    branches: [map.retry]}
+      ANALYSIS: {review: review.retry.analysis, branches: [map.retry]}
+    evidence: [request_trace, order_state, refund_count]
+  ui:
+    condition: ui.flow
+    stages:
+      PLAN:     {review: ui.plan}
+      DESIGN:   {review: ui.design}
+      DO:       {review: ui.do}
+      CHECK:    {review: ui.check}
+      ANALYSIS: {review: ui.analysis}
+
+# D-10. 자동 검사가 끝난 뒤 증거와 남은 위험은 사람이 검토한다.
+definition_of_done:
+  guide: workflow.completion
+  revisit: {insufficient_evidence: CHECK, implementation: DO, contract: DESIGN, scope: PLAN}

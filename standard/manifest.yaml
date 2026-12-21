@@ -12,9 +12,13 @@ sections:
 standard:
   name: AI Harness Engineering Standard
   edition: adaca
-  version: 0.3.0
+  version: 0.7.0
   # 같은 배포판에서 지원을 약속한 이전 판의 원본 지문. 색인은 실제 파일에서 생성한다.
   supported_versions:
+    "0.6.0": "c32809495ad292618c773d4d3fdcbe74818d30659d76d39b4c7f04cb5830c5a3"
+    "0.5.0": 5c003e18a92344ae54b7c4fafcc90154d6c6dbeb6c3a85f2593896007b6fa7a2
+    "0.4.0": fc8b56fc953fe33bcb93578ac76cb0bc3c0d1d30245cfd8ac31f7956a6b27043
+    "0.3.0": 1e28bbb169f12e98a573e5905d4a443c101994b1380d15af4c4d45ece3fcc5e4
     "0.2.0": 319f38461b9c13b3e0edadec81815f4a918d5abce4fef30b04a13ed28a3a326e
     "0.1.0": 24b58d1eb6e36431b0ffc47f63858f5752296bd0791b36d15f1f6c669c155907
   source_docs:                        # 근거 문서 (사람용)

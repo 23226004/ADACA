@@ -72,6 +72,9 @@ def test_pointer_requires_an_actual_substitution_at_release(release_root):
     with pytest.raises(ManifestInvalid, match="context_path"):
         verify_release.verify(release_root)
     path.write_text("${context_path}", encoding="utf-8")
+    with pytest.raises(ManifestInvalid, match="summary_labels"):
+        verify_release.verify(release_root)
+    path.write_text("${context_path}\n${summary_labels}", encoding="utf-8")
     ref = versions.fingerprint(standard.load_manifest(release_root / "standard"))
     marker = release_root / ".standard/project.yaml"
     yaml_io.dump(profile.pinned(yaml_io.load(marker), ref), marker)

@@ -63,3 +63,7 @@ checks:                              # 각 check 는 O(n) 단일 파일 시스�
   - id: C11
     name: adapter_files_are_pointers        # CLAUDE.md 등이 project_context 를 가리키는지
     severity: warning
+  - id: C12
+    name: work_document_titles
+    severity: error
+    note: 작업 문서의 저장 위치, 첫 H1의 날짜·일일 순번·단계, 파일명 및 번역본과의 일치를 확인한다.

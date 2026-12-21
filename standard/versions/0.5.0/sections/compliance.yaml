@@ -1,0 +1,69 @@
+# -----------------------------------------------------------------------------
+# 5. 준수 상태 판정 (엔진 audit 규칙)
+# -----------------------------------------------------------------------------
+marker:
+  path: .standard/project.yaml       # project_profile 값 + standard_version 저장 (D-05 확정)
+code_detection:                      # "코드 있음" 판정 규칙 (new vs legacy)
+  source_dirs: [src]                 # 여기에 소스 파일이 하나라도 있으면 코드 있음 (빈 src/ 는 코드 없음)
+  exclude_dirs: [tests, test, docs, tools, config, scripts]   # 여기 소스는 셈에 넣지 않음
+  min_source_files: 1                # source_dirs 밖의 소스 파일이 이 수 이상이면 코드 있음
+adopt_plan: docs/proposals/PROP-000-adopt-standard.md   # adopt 가 만드는 계층 배치 계획서
+input_error_id: C00                  # 대상 프로젝트 입력 문제(잘못된 project.yaml, 읽기 실패)에 붙는 id
+pointer_max_lines: 30                # 어댑터 포인터 파일이 이보다 길면 규칙 본문을 중복 기술하는 것으로 본다 (C11)
+override_log: .standard/overrides.log   # `check --override` 사용 흔적
+states:
+  new:
+    rule: "marker 없음 AND 코드 없음 (code_detection)"
+    next: "`autodocs init` 으로 표준 구조와 필수 문서를 생성하세요."
+  legacy:
+    rule: "marker 없음 AND 코드 있음"
+    next: "`autodocs adopt` 로 마커·문서를 만들고 docs/proposals/PROP-000 계획을 채우세요."
+  partial:
+    rule: "marker 있음 AND 하나 이상의 required 항목 누락 또는 규칙 위반"
+    next: "아래 error 항목을 해결하면 compliant 가 됩니다."
+  compliant:
+    rule: "marker 있음 AND 모든 required/conditional 항목 충족 AND 규칙 위반 없음"
+    next: "표준을 충족합니다. 작업 후 `autodocs check` 를 실행하세요."
+checks:                              # 각 check 는 O(n) 단일 파일 시스템 스캔 위에서 수행
+  - id: C01
+    name: required_docs_present
+    severity: error
+  - id: C02
+    name: conditional_docs_present
+    severity: error
+  - id: C03
+    name: required_dirs_present
+    severity: error
+  - id: C04
+    name: layer_dirs_present
+    severity: error
+  - id: C05
+    name: dependency_direction
+    severity: error
+    note: >
+      import/using 문을 preset.import_roots 기준으로 해석하고, 해석된 경로가 실제 존재할 때만
+      계층으로 인정한다. 허용 방향은 dependency_rules.allowed. 파싱 실패·미지원 언어는 INFO
+  - id: C06
+    name: doc_required_sections
+    severity: warning
+  - id: C07
+    name: mermaid_block_present
+    severity: warning
+    applies_to: [architecture, database]
+  - id: C08
+    name: openapi_valid
+    severity: error
+    applies_to: [api]
+  - id: C09
+    name: standard_version_pinned
+    severity: warning
+  - id: C10
+    name: changelog_has_unreleased_or_latest
+    severity: warning
+  - id: C11
+    name: adapter_files_are_pointers        # CLAUDE.md 등이 project_context 를 가리키는지
+    severity: warning
+  - id: C12
+    name: work_document_titles
+    severity: error
+    note: 작업 문서의 저장 위치, 첫 H1의 날짜와 일일 순번, 번역본의 번호 공유를 확인한다.
